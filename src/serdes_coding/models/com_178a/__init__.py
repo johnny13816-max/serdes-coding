@@ -12,7 +12,6 @@ from .config import (
     COMImpairmentConfig,
     COMMLSDConfig,
     COMNumericalControlConfig,
-    COMPMFConfig,
     COMPMFGridControl,
     COMPMFRuntimeConfig,
     COMPartialHostConfig,

@@ -12,7 +12,9 @@ scripts/run_config_conversion_gui.bat
 
 The batch file resolves the repository root from its own location, requires
 the canonical `.venv`, and adds `src` to `PYTHONPATH`. It does not silently
-fall back to a system Python installation. The GUI lets you select version 93A
+fall back to a system Python installation. The GUI can also run an already
+saved 178A single-run config; its input snapshot, progress, output and current
+limitations are described in [config GUI](config_gui.md). The GUI lets you select version 93A
 or 178A and automatically loads the matching template from
 `cases/_templates/<version>/config.xlsx`; users do not choose a base workbook.
 Both project versions have mappings from the currently registered Ad Hoc
@@ -37,8 +39,9 @@ an existing config.
 
 Automatic conversion requires an exact registered source-format match. Export
 writes the fixed project workbook together with `.conversion.json` provenance
-and a `.mapping.csv` field audit. Missing fields and invalid cross-field
-combinations block export.
+and a `.mapping.csv` field audit. Missing fields and invalid config parsing
+block export. Mode-specific runtime conditions are shown in Effective settings
+and checked for single run when that run is started; export alone is not a run.
 
 The mapping table has three user-facing outcomes: `success`, `fail`, and
 `empty`. Acquisition method (direct, converted, derived, or reduced) and a
@@ -49,13 +52,17 @@ adopted value.
 
 ## Environment
 
-Run from the canonical project root with its local environment:
+Run from the current project root with its local environment. On the original
+machine the project root is:
 
 ```text
 C:/Users/johnn/Documents/Serdes-learn/serdes-coding
 ```
 
-Use `<project_root>/.venv`. Before a handoff, verify the interpreter, imported module path, workbook channel resolution, and output write access at the canonical root.
+Use `<project_root>/.venv`. After relocation, recreate the environment and
+verify the interpreter, imported module path, workbook channel resolution,
+and output write access at the new project root; the original path is not a
+requirement on another machine.
 
 ## Versioned entries
 
@@ -84,7 +91,13 @@ cases/<case_id>/<version>/config.xlsx
 cases/<case_id>/<version>/results/<run_name>/
 ```
 
-`single_run` uses the `single_run` result directory. `search_run` uses `SEARCH_OUTPUT_NAME`. Output-path failures must be fixed at the canonical case path rather than redirected to a temporary checkout.
+The manual entry uses `results/single_run` for `single_run`; `search_run` uses
+`SEARCH_OUTPUT_NAME`. The GUI's 178A single-run button instead creates a unique
+`results/single_run_<timestamp>_<id>/` directory. Output-path failures must be
+fixed at the case path rather than redirected to a temporary checkout.
+The manual single-run path is reused on repeated runs; reporting removes stale
+PNG files beneath its plot directory. Preserve any results you need before
+rerunning it. The GUI uses a new directory instead.
 
 ## Result ownership
 

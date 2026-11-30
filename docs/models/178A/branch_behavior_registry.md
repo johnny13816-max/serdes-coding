@@ -132,9 +132,9 @@ choice 欄標示為 `none — retired`；不保留歷史 legal values 作為目�
 | `num.mlsd_stop_method` | NUM-008；MLSD DER 加總停止方式。 | 與 ALG-016 一併討論、核准及驗證。 |
 | `num.response_tap_threshold` | NUM-009；response PMF tap 絕對門檻，`None` 跟隨 dy。 | 審查、驗證與實作整合完成（`15823b6`）。 |
 | `num.fine_grid_df`、`num.relative_threshold`、`num.absolute_threshold` | ALG-018 adaptive grid 的數值參數；曾於 adaptive grid 設計契約討論，預設依現行 config。 | 設計、初始 1 MHz／relative `1e-3` 選擇與功能驗證已完成；門檻的跨案例收斂屬後續實驗，不因此重列為未審分支。 |
-| `num.pmf_grid_quality` | coarse／fine 的 legacy profile effective record。 | 178A 的 ADC resolver 隨即覆寫 dy，final resolver 固定 fine 後亦覆寫 dy；不改變這兩條 production resolver 的有效 dy。移除或相容性變更尚未核准。 |
-| `pmf.tap_rel_As`／`pmf.tap_abs_th_override` | legacy-compatible PMF tap 門檻欄位。 | 178A response taps 現由 `num.response_tap_threshold` 控制；ADC FFE 不再依這兩欄篩選。欄位保留以免擴大相容性變更，不假設其他版本或外部 callers 可直接移除。 |
-| `pmf.dy_override`／`dy_rel_As`／`dy_abs_max`／`keep_mass` | `COMPMFConfig` 的 legacy-compatible 欄位；canonical numerical families 和實際 override 邊界見 `config_tree.md`。 | 178A ADC／final resolvers 會覆寫 resolved dy 與 keep_mass；這不代表外部直接呼叫 `COMPMFConfig.resolve()` 或 adapter compatibility 可無條件移除。 |
+| `num.pmf_grid_quality` | 已移除的 legacy effective record。 | PMF grid 由 ADC／final 各自的 canonical grid controls 決定；不保留舊欄位相容路徑。 |
+| `pmf.tap_rel_As`／`pmf.tap_abs_th_override` | 已從 178A runtime 移除。 | 178A response taps 由 `num.response_tap_threshold` 控制；ADC FFE 不依舊門檻篩選。現行 178A adapter／GUI 不使用這兩個舊名稱；舊 workbook 不保證符合現行 schema，93A 不在此範圍。 |
+| `pmf.dy_override`／`dy_rel_As`／`dy_abs_max`／`keep_mass` | 178A 舊 `COMPMFConfig` 入口已移除。 | ADC／final grids 與 retained mass 使用 `cfg.num`；計算時保留已解析的 `dy` 及固定 Gaussian support。workbook 清理仍在進行。 |
 
 ## Responsibility / impact boundaries
 
@@ -279,12 +279,11 @@ COM model
 當完整審查改變 owner 時，只修改本樹與上方分類表的正式結論；domain 文件只在
 實際 I/O、function ordering、dataclass ownership 或 data handoff 改變時更新。
 
-`COMRunConfig` 只存在於 workbook adapter 的 profile compatibility boundary。
+`COMRunConfig` 只存在於 workbook adapter 的 per-mode resolution boundary。
 Adapter 選定 run mode 後，canonical runtime fields 為 `cfg.alg`、`cfg.num`、
 `cfg.exe`；runtime domain function sets 不讀取或傳遞 `COMRunConfig`。
-`cfg.num.pmf_grid_quality` 是 legacy profile resolution 的 effective record；
-canonical voltage-grid semantics 仍由 `adc_input_pmf_grid` 與
-`final_pmf_grid` 決定，不把它另列為 selectable branch。
+voltage-grid semantics 由 `adc_input_pmf_grid` 與 `final_pmf_grid` 決定；
+`cfg.num.pmf_grid_quality` 已移除，不是 selectable branch。
 
 ### Canonical SRCH domain
 
@@ -316,7 +315,7 @@ ALG-013 的 PMF projection/support 與 ALG-012 clipping convention 各自保留�
 | `src.channel.victim/next/fext` binding | **Source/input configuration**。`path`、`representation`、`port_order` 選擇並解讀 artifact；`COMSourceConfig.ChannelBinding.load()` 負責載入與驗證，unsupported representation 不得 fallback。它不選擇同一 semantic operation 的平行方法，因此不建立 `SRC-001` branch。 |
 | `exe.target` | **Execution control**。`mse/dfe/mlsd/all_enabled` 只決定 pipeline 執行範圍；`COM._run_once()` 不因 target 改變任何已執行 stage 的公式或 method，因此不建立 execution branch，也不參加 ownership review。 |
 | `channel.sparam_frequency_limit_Hz` | **輸入邊界**。描述實際送入 reader 的有效量測上限；execution profile 不得把任意 100 GHz 檔案暗中裁成 67 GHz。`ALG-006` 只決定此邊界外如何處理。 |
-| `alg.xtalk_pmf_accumulation` | **固定行為**。目前唯一合法值是 `pathwise_convolution`，沒有 A/B 分支能力；保留是待清理的 API 欄位。 |
+| XT PMF accumulation | **固定行為**。採逐路徑卷積，沒有 A/B 分支；不再以 runtime config 欄位表示。 |
 | TX FFE discrete filter 與 `LinkSegment.cascade_ir()` | **等價實作**。對 oversampled pulse 做 shift-sum／convolution，不屬 CTLE branch。 |
 | sinc／boxcar unit-pulse 表示 | **等價表示**。對齊 transfer function 與時間原點後不建立平行算法。 |
 | RX package `reverse_ports()` | **共同正確流程**。die-to-channel network 建立後交換 two-port port orientation，不提供錯誤舊法作分支。 |

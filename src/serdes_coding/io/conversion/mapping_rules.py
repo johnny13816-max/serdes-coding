@@ -3,7 +3,7 @@
 Only rules in this module belong in the Ad Hoc mapping view. Template policy
 defaults and case/channel input are separate, even if they share a sheet.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable
 from functools import lru_cache
 
@@ -282,7 +282,14 @@ CASE_FIELDS={'case_id','source_config','source_note','case_source'}
 BASELINES={'c_m2','c_m1','c_1','g_1','g_2','g_DC','g_DC2'}
 POLICY_FIXED={'dy_rel_As','dy_abs_max','tap_rel_As','gaussian_n_sigma','keep_mass','missing_dc_policy'}
 POLICY_FIXED_178A={
-    'align_to_ref',
+    'ctle_pulse_realization', 'pmf_projection_method', 'pdf_to_pmf_method',
+    'pmf_scaling_method', 'final_adc_pmf_projection', 'added_noise_pdf',
+    'mlsd_quantization_psd', 'sequence_termination', 'pmf_convolution_method',
+    'mlsd_stop_method', 'response_tap_threshold',
+    'path_grid_mode',
+    'fine_grid_df',
+    'relative_threshold',
+    'absolute_threshold',
     'out_of_measured',
     'pre_dte_adc_clipping_convention',
     'final_com_vqc_convention',
@@ -319,6 +326,7 @@ def area_for(field, version):
     if field.sheet=='fixed_config' and field.parameter in BASELINES:return 'baseline'
     if field.sheet=='fixed_config' and field.parameter in POLICY_FIXED:return 'policy'
     if field.sheet=='fixed_config' and version=='178A' and field.parameter in POLICY_FIXED_178A:return 'policy'
+    if field.sheet=='search_config' and field.parameter.endswith('.enabled') and field.parameter[:-8] in {'c_m2','c_m1','c_1','g_1','g_2','g_DC','g_DC2'}:return 'policy'
     if field.sheet=='search_config' and field.parameter in SEARCH_POLICY:return 'policy'
     if field.sheet=='run_config' and version=='178A':return 'policy'
     return 'unregistered'
@@ -326,9 +334,9 @@ def area_for(field, version):
 
 def optional_field(field, version, values):
     if version=='178A':
-        if field.sheet=='fixed_config' and field.parameter=='num_trunc_ui':
+        if field.sheet=='fixed_config' and field.parameter in {'relative_threshold','absolute_threshold','response_tap_threshold'}:
             return True
-        if field.sheet=='run_config' and field.parameter.endswith('.pmf_dy_override'):
+        if field.sheet=='fixed_config' and field.parameter=='num_trunc_ui':
             return True
         if field.sheet=='fixed_config' and field.parameter.endswith('.dy_override'):
             return True
@@ -338,15 +346,39 @@ def optional_field(field, version, values):
 
 def outcome(field, version, values):
     from .draft import MappingStatus
+    if version == '178A':
+        profile = values.get(('run_config', 'control.execution_profile'))
+        if profile == 'sicopr_reference_v1':
+            from ..com_excel_io_178A import aligned_project_field_value
+            controlled, effective = aligned_project_field_value(field.sheet, field.parameter)
+            if controlled:
+                field = replace(field, value=effective, status=MappingStatus.OVERRIDE)
+        elif (profile == 'project_standard' and field.sheet == 'fixed_config'
+              and field.parameter == 'adc_input_pmf_grid.rule'):
+            from ..com_excel_io_178A import PROJECT_STANDARD_ADC_RULES
+            field = replace(field, value=PROJECT_STANDARD_ADC_RULES['single_run'],
+                            status=MappingStatus.OVERRIDE)
     if field.status in {MappingStatus.MISSING,MappingStatus.UNSUPPORTED,MappingStatus.MANUAL}:
         return 'fail'
     blank=field.value is None or (isinstance(field.value,str) and not field.value.strip())
     if blank:return 'empty' if optional_field(field,version,values) else 'fail'
-    if field.parameter.endswith('.enable') or field.parameter in {'mlsd_enable','keep_all_rows','continue_on_error'}:
+    if field.parameter.endswith(('.enable','.enabled')) or field.parameter in {'mlsd_enable','keep_all_rows','continue_on_error'}:
         return 'success' if str(field.value).lower() in {'true','false','1','0'} else 'fail'
     if area_for(field,version) in {'mapping','baseline'} or str(field.unit).lower() not in {'text','enum','none',''}:
         try:
             numbers=array(field.value)
+            if version == '178A' and not np.all(np.isfinite(numbers)):
+                return 'fail'
+            if version == '178A' and field.parameter in {'response_tap_threshold', 'relative_threshold', 'absolute_threshold'} and np.any(numbers < 0):
+                return 'fail'
+            if version == '178A' and field.parameter.endswith('.pmf_keep_mass') and np.any((numbers <= 0) | (numbers > 1)):
+                return 'fail'
+            if version == '178A' and field.parameter.endswith('.dy_override') and np.any(numbers <= 0):
+                return 'fail'
+            if version == '178A' and (field.parameter in {'keep_top_n', 'search.group_size', 'search.top_k'}
+                                      or field.parameter.endswith('.pos_coarse_stride')):
+                if numbers.size != 1 or np.any(numbers <= 0) or np.any(numbers != np.floor(numbers)):
+                    return 'fail'
             if field.parameter in {'N_b','N_qb','N_wg','N_wf','N_fix','N_max','num_pre','d_w','per_ui','L','mlsd_trunc_len','num_trunc_ui'}:
                 if np.any(numbers!=np.floor(numbers)) or np.any(numbers<0):return 'fail'
             if field.parameter=='mlsd_trunc_len' and np.any(numbers<=0):return 'fail'

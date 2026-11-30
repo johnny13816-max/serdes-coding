@@ -4,15 +4,13 @@ This table follows `io/conversion/mapping_rules.py`. Read the [contract](adhoc_m
 
 Unless stated otherwise, values are required. Runtime adapters retain responsibility for typed validation; no COM calculation is performed by conversion.
 
-178A 新模板使用 `run_config.control.execution_profile`，合法值為
-`project_standard`、`sicopr_reference_v1`、`custom`。新模板不再個別露出
-`eq_ch_imp_len`／`num_trunc_ui` 等 project method controls **不從 Ad Hoc 映射**；
-其中 NUM-003 兩欄由 project workbook 獨立控制，其他未曝露欄位由 profile 展開。舊
-workbook 的 `fixed_config.align_to_ref` 與個別 method 欄位仍可讀取，以保持
-既有 case 的可重現性；新模板不再輸出 boolean。Reference profile 由
-`com_excel_io_178A` 在 project→runtime 邊界展開有效具名方法與 PMF 精度值；
-model 不接收或判斷 profile selector。Reference 分支只供 SiCoPR／MATLAB
-4.17 比對，均非 general method。
+178A 模板使用 `run_config.control.execution_profile`，合法值為
+`project_standard`、`sicopr_reference_v1`、`custom`。`eq_ch_imp_len`、
+`num_trunc_ui` 及已登錄的 method controls 屬 project 設定，不從 Ad Hoc 映射；
+reference preset 在 project→runtime 轉換時覆蓋其指定欄位。舊的
+`fixed_config.align_to_ref` 已移除，178A adapter 會拒絕該欄位。模型只接收
+解析後的具名設定，不判斷 preset selector；reference preset 的驗證範圍見
+[178A config tree](../models/178A/config_tree.md)。
 
 ## 93A
 

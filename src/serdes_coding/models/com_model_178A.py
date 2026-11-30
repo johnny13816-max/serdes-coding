@@ -31,13 +31,14 @@ try:
         COMExecutionConfig, COMFilterConfig, COMImpStageStatus,
         COMImpairmentConfig, COMImpairmentStatus, COMLengthMismatchError,
         COMMainCursorError, COMMLSDConfig, COMMLSDNoiseStatus, COMMLSDStatus,
-        COMNumericalControlConfig, COMPMFConfig, COMPMFGridControl,
+        COMNumericalControlConfig, COMPMFGridControl,
         COMPMFRuntimeConfig, COMPMFStatus, COMPSDStatus,
         COMAlgorithmPolicyConfig, COMPartialHostConfig, COMPath,
         COMPkgConfig, COMRunConfig, COMRunStatus, COMSharedPath, COMSourceConfig, COMStatus,
         COMTxfirMainCursorError, COMEqChannelStatus,
         COMPostFFEEqChannelStatus, COMPreDTEEqChannelStatus,
     )
+    from .com_178a.config import GAUSSIAN_SUPPORT_N_SIGMA
     from .com_178a.path_stage import (
         COMBilinearCTLE, IEEECOMFilter, IEEECOMSparam,
         _build_H_ctf, _build_H_ffe,
@@ -64,13 +65,14 @@ except ImportError:
         COMExecutionConfig, COMFilterConfig, COMImpStageStatus,
         COMImpairmentConfig, COMImpairmentStatus, COMLengthMismatchError,
         COMMainCursorError, COMMLSDConfig, COMMLSDNoiseStatus, COMMLSDStatus,
-        COMNumericalControlConfig, COMPMFConfig, COMPMFGridControl,
+        COMNumericalControlConfig, COMPMFGridControl,
         COMPMFRuntimeConfig, COMPMFStatus, COMPSDStatus,
         COMAlgorithmPolicyConfig, COMPartialHostConfig, COMPath,
         COMPkgConfig, COMRunConfig, COMRunStatus, COMSharedPath, COMSourceConfig, COMStatus,
         COMTxfirMainCursorError, COMEqChannelStatus,
         COMPostFFEEqChannelStatus, COMPreDTEEqChannelStatus,
     )
+    from serdes_coding.models.com_178a.config import GAUSSIAN_SUPPORT_N_SIGMA
     from serdes_coding.models.com_178a.path_stage import (
         COMBilinearCTLE, IEEECOMFilter, IEEECOMSparam,
         _build_H_ctf, _build_H_ffe,
@@ -700,32 +702,28 @@ class COM_MMSE_DTE:
 # pmf
 # ----------------------------
 def _resolve_adc_input_pmf_config(
-    pmf_config: COMPMFConfig,
     As: float,
     num_cfg: COMNumericalControlConfig,
 ) -> COMPMFRuntimeConfig:
     """Resolve NUM-owned PMF settings used before ADC quantization."""
-    resolved = pmf_config.resolve(As, grid_quality=num_cfg.pmf_grid_quality)
-    return replace(
-        resolved,
+    return COMPMFRuntimeConfig(
         dy=num_cfg.adc_input_pmf_grid.resolve_dy(As),
         keep_mass=num_cfg.pmf_keep_mass,
+        gaussian_n_sigma=GAUSSIAN_SUPPORT_N_SIGMA,
         convolution_method=num_cfg.pmf_convolution_method,
         response_tap_threshold=num_cfg.response_tap_threshold,
     )
 
 
 def _resolve_final_com_pmf_config(
-    pmf_config: COMPMFConfig,
     As: float,
     num_cfg: COMNumericalControlConfig,
 ) -> COMPMFRuntimeConfig:
     """Resolve NUM-owned accuracy settings used to calculate final COM."""
-    resolved = pmf_config.resolve(As, grid_quality="fine")
-    return replace(
-        resolved,
+    return COMPMFRuntimeConfig(
         dy=num_cfg.final_pmf_grid.resolve_dy(As),
         keep_mass=1.0,
+        gaussian_n_sigma=GAUSSIAN_SUPPORT_N_SIGMA,
         convolution_method=num_cfg.pmf_convolution_method,
         response_tap_threshold=num_cfg.response_tap_threshold,
     )
@@ -918,7 +916,6 @@ def _reconstruct_final_vqc_sicopr(
     clip_cfg = replace(
         pmf_cfg,
         dy=pmf_cfg.dy / main_gain,
-        tap_abs_th=pmf_cfg.tap_abs_th / main_gain,
         response_tap_threshold=(None if pmf_cfg.response_tap_threshold is None
                                 else pmf_cfg.response_tap_threshold / main_gain),
     )
@@ -2049,7 +2046,6 @@ class COM:
             adc_input_pmf = COMAdcInputPMF(p_sig=p_sig, method="disabled")
         else:
             pmf_cfg = _resolve_adc_input_pmf_config(
-                self.cfg.pmf,
                 imp_cfg.R_LM / (self.cfg.L - 1),
                 self.cfg.num,
             )
@@ -2352,7 +2348,6 @@ class COM:
         # Exact selected-phase ADC-input material remains in the pre-DTE
         # physical domain.  Its delta is then propagated through the FFE below.
         pmf_cfg_adc_input = _resolve_adc_input_pmf_config(
-            self.cfg.pmf,
             As,
             self.cfg.num,
         )
@@ -2765,7 +2760,6 @@ class COM:
         """
         imp_cfg = self.cfg.imp
         pmf_cfg_for_com = _resolve_final_com_pmf_config(
-            self.cfg.pmf,
             imp_status.As,
             self.cfg.num,
         )
@@ -2909,7 +2903,7 @@ class COM:
             )
 
         pmf_cfg = _resolve_final_com_pmf_config(
-            self.cfg.pmf, imp_status.As, self.cfg.num,
+            imp_status.As, self.cfg.num,
         )
         added_noise = self._build_mlsd_added_noise(imp_status.post_ffe, pmf_dfe, pmf_cfg)
         # Eq. (178A-54): build the MLSD noise PSD and autocorrelation.
@@ -3020,7 +3014,6 @@ __all__ = [
     "COMImpairmentStatus",
     "COMImpStageStatus",
     "COMNumericalControlConfig",
-    "COMPMFConfig",
     "COMPMFGridControl",
     "COMPMFStatus",
     "COMRunStatus",
@@ -3074,7 +3067,7 @@ if __name__ == "__main__":
 
     # User-facing controls for the manual entry point.
     PROJECT_ROOT = Path(__file__).resolve().parents[3]
-    CASE_ID = "case_260915_report"
+    CASE_ID = "sicopr_xtalk_verification_20261119"
     RUN_MODE = "single_run"  # "single_run" or "search_run"
     EXEC_POLICY: dict[str, dict[str, object]] = {
         # Example override:

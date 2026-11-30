@@ -6,7 +6,7 @@ from .mapping_rules import is_enabled
 COLUMNS = {'S4P Path':3, 'Port Order':4, 'Use':5}
 
 
-def channel_errors(fields):
+def channel_errors(fields, version='93A'):
     rows = {}
     for f in fields:
         if f.sheet=='channels':
@@ -18,8 +18,10 @@ def channel_errors(fields):
         if not is_enabled(row.get('Use',True)):continue
         victims += name.lower().startswith('victim[')
         path=Path(str(row.get('S4P Path') or ''))
-        if not path.is_file() or path.suffix.lower()!='.s4p':
-            errors.append(f'{name}: select an existing S4P file')
+        allowed={'.s2p', '.s4p'} if version=='178A' else {'.s4p'}
+        if not path.is_file() or path.suffix.lower() not in allowed:
+            formats='S2P or S4P' if version=='178A' else 'S4P'
+            errors.append(f'{name}: select an existing {formats} file')
     if victims!=1:errors.append('Exactly one enabled victim channel is required')
     return errors
 
@@ -49,6 +51,15 @@ def write_fields(workbook, fields):
     for f in fields:
         sheet=workbook[f.sheet]
         sheet.cell(f.row,f.value_column).value=f.value
+        if f.sheet=='fixed_config':
+            fixed_headers={str(sheet.cell(3, col).value).strip(): col
+                           for col in range(1, sheet.max_column+1) if sheet.cell(3, col).value is not None}
+            parameter_col=fixed_headers['Parameter']
+            if sheet.cell(f.row,parameter_col).value is None:
+                for name,value in [('Parameter',f.parameter),('Domain',f.domain),
+                                   ('Parameter Class',f.parameter_class),('Unit',f.unit),
+                                   ('Description',f.description)]:
+                    if name in fixed_headers:sheet.cell(f.row,fixed_headers[name]).value=value
         if f.sheet=='channels':
             kind,index=f.parameter.split(']',1)[0].split('[')
             sheet.cell(f.row,1).value=kind

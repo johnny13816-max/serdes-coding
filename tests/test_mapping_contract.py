@@ -20,6 +20,96 @@ ROOT=Path(__file__).resolve().parents[1]
 SOURCE=ROOT/'reference_data/COM_adhoc_config/sicopr/config_com_dj_200G_CAKR_178_PKGA_06_2_2025__Case1.xlsx'
 
 
+def test_channel_editor_load_uses_channel_identity_not_domain():
+    from serdes_coding.interfaces.channel_editor import ChannelEditor
+
+    class Tree:
+        def __init__(self): self.rows=[]
+        def get_children(self): return ()
+        def delete(self, *items): pass
+        def insert(self, parent, position, *, values): self.rows.append(values)
+
+    fields = [
+        SimpleNamespace(sheet='channels', row=row, domain='block_source',
+                        parameter=f'{kind}[{index}].{column}', value=value)
+        for row, kind, index in [(4, 'victim', 0), (5, 'fext', 1), (6, 'next', 1)]
+        for column, value in [('S4P Path', f'{kind}.s4p'),
+                              ('Port Order', '1,2,3,4'), ('Use', True)]
+    ]
+    tree=Tree()
+    ChannelEditor.load(SimpleNamespace(tree=tree), SimpleNamespace(fields=fields))
+    assert tree.rows == [
+        (kind, f'{kind}.s4p', '1,2,3,4', True)
+        for kind in ('victim', 'fext', 'next')
+    ]
+
+
+def test_178a_adaptive_grid_template_fields_are_editable_policy():
+    fields = _read_project_schema(ROOT/'cases/_templates/178A/config.xlsx')
+    relevant = {f.parameter: f for f in fields if f.sheet == 'fixed_config'}
+    for name in ('path_grid_mode', 'fine_grid_df', 'relative_threshold', 'absolute_threshold'):
+        assert area_for(relevant[name], '178A') == 'policy'
+        assert outcome(relevant[name], '178A', {}) == ('empty' if relevant[name].value is None else 'success')
+
+
+def test_search_enabled_is_editable_and_written_to_workbook(tmp_path):
+    from serdes_coding.io.conversion.existing_project import _write_values
+    from serdes_coding.io.com_excel_common import _read_project_search_config
+
+    template = ROOT/'cases/_templates/178A/config.xlsx'
+    fields = _read_project_schema(template)
+    enabled = next(f for f in fields if f.identity == ('search_config', 'c_m2.enabled'))
+    assert area_for(enabled, '178A') == 'policy'
+    enabled.value = False
+    output = tmp_path/'config.xlsx'
+    _write_values(template, output, fields)
+    params, _ = _read_project_search_config(output)
+    assert params['c_m2'] is None
+    enabled.value = True
+    _write_values(template, output, fields)
+    params, _ = _read_project_search_config(output)
+    assert params['c_m2'] is not None and len(params['c_m2']) > 0
+
+
+def test_effective_settings_preview_resolves_reference_profile():
+    from serdes_coding.interfaces.com_config_conversion_gui import _resolve_effective_settings
+    path = ROOT/'cases/sicopr_akinwale_vendorx_22db/178A/config.xlsx'
+    draft = load_existing_project(path, ROOT)
+    preview = _resolve_effective_settings(draft)
+    assert all(f'=== {mode} ===' in preview for mode in ('single_run', 'search_sweep', 'search_final'))
+    assert "'applied_config_profile': 'sicopr_reference_v1'" in preview
+    assert "'cfg.alg.ctle_pulse_realization': 'bilinear_iir'" in preview
+    assert "'cfg.num.pmf_convolution_method': 'linear'" in preview
+
+
+def test_gui_keeps_source_mapped_c_m3_in_mapping_page():
+    from serdes_coding.interfaces.com_config_conversion_gui import COMConfigConversionGui
+
+    class Tree:
+        def __init__(self): self.rows = []
+        def get_children(self): return ()
+        def delete(self, *items): pass
+        def insert(self, *args, values, **kwargs):
+            self.rows.append(values)
+            return str(len(self.rows))
+
+    class Variable:
+        def __init__(self, value): self.value = value
+        def get(self): return self.value
+        def set(self, value): self.value = value
+
+    field = next(f for f in _read_project_schema(ROOT/'cases/_templates/178A/config.xlsx')
+                 if f.identity == ('fixed_config', 'c_m3'))
+    trees = {name: Tree() for name in ('mapping', 'policy', 'baseline')}
+    gui = SimpleNamespace(trees=trees, row_fields={}, summary_text=Variable(''),
+                          status_filter=Variable('全部'), aligned_to_sicopr=Variable(False), existing_draft=None,
+                          draft=SimpleNamespace(fields=[field], target_version='178A'),
+                          _display_status=lambda _: 'success')
+    COMConfigConversionGui._refresh(gui)
+    assert trees['mapping'].rows[0][1] == 'c_m3'
+    assert gui.row_fields[(trees['mapping'], '1')] is field
+
+
 @pytest.fixture
 def source():
     if not SOURCE.exists():pytest.skip('External reference not available')
@@ -56,7 +146,7 @@ def test_missing_source_does_not_hide_other_fields(source):
     assert missing_dc.status is MappingStatus.FALLBACK
     assert missing_dc.method == 'project default'
     assert area_for(missing_dc,'178A')=='policy'
-    assert area_for(d.get('fixed_config','dy_rel_As'),'178A')=='policy'
+    assert area_for(d.get('fixed_config','adc_input_pmf_grid.dy_rel_As'),'178A')=='policy'
     assert area_for(d.get('fixed_config','c_m2'),'178A')=='baseline'
 
 
@@ -198,7 +288,7 @@ def test_clear_optional_value_and_preserve_original_failure(source,tmp_path):
     d.set_override('fixed_config','mlsd_trunc_len',128)
     d.set_override('fixed_config','delta_com_an',2.)
     channel=tmp_path/'channel.s4p';channel.write_text('# Hz S RI R 50\n')
-    row={'S4P Path':str(channel),'Port Order':'1,2,3,4','Use':True}
+    row={'S4P Path':str(channel),'Port Order':'0,1,2,3','Use':True}
     replace_channels(d,[('victim',row)])
     out=tmp_path/'cases/optional/178A/config.xlsx'
     write_project_config(d,out);write_conversion_audit(d,out)
@@ -214,7 +304,7 @@ def test_export_runtime_and_reopen(source,tmp_path,version):
     d=mapped(changed(source,{'MLSE':0}),version)
     d.set_override('fixed_config','case_id','review')
     channel=tmp_path/'channel.s4p';channel.write_text('# Hz S RI R 50\n')
-    row={'S4P Path':str(channel),'Port Order':'1,2,3,4','Use':True}
+    row={'S4P Path':str(channel),'Port Order':'0,1,2,3','Use':True}
     replace_channels(d,[('victim',row),('fext',row),('next',row)])
     channel_names={f.parameter.rsplit('.',1)[0] for f in d.fields if f.sheet=='channels'}
     assert channel_names=={'victim[0]','fext[1]','next[1]'}
@@ -250,8 +340,9 @@ def test_gui_separates_mapping_and_policy(source):
         gui=COMConfigConversionGui(root)
         gui.draft=mapped(source)
         gui._populate_packages();gui._refresh();root.update_idletasks()
-        assert len(gui.trees['mapping'].get_children())==len(rules_for('178A'))
-        assert all(area_for(f,'178A')=='mapping' for (tree,_),f in gui.row_fields.items() if tree==gui.trees['mapping'])
+        mapping_fields = [f for (tree,_),f in gui.row_fields.items() if tree==gui.trees['mapping']]
+        assert sum(area_for(f,'178A')=='mapping' for f in mapping_fields)==len(rules_for('178A'))
+        assert all(area_for(f,'178A') in {'mapping','baseline'} for f in mapping_fields)
         with patch('serdes_coding.interfaces.com_config_conversion_gui.messagebox.askyesno',return_value=False):
             gui.dirty=True;gui.version.set('93A');gui._version_changed()
             assert gui.version.get()=='178A'

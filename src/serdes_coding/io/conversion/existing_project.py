@@ -139,6 +139,23 @@ def canonical_destination(project_root: str | Path, case_id: str, version: str) 
     return case_config_path(project_root, case_id, version)
 
 
+def runtime_mode_errors_178a(configs: dict[str, Any], *, modes: tuple[str, ...]) -> tuple[str, ...]:
+    """Preflight mode-dependent model constraints for explicitly selected modes."""
+    errors = []
+    for mode in modes:
+        cfg = configs[mode]
+        if (cfg.srch.pos_sweep_method == 'coarse_fine'
+                and cfg.srch.pos_coarse_stride > cfg.link.per_ui):
+            errors.append(f'{mode}: COMSearchConfig.pos_coarse_stride must not exceed LinkConfig.per_ui.')
+        target = cfg.exe.target
+        mlsd_requested = target == 'mlsd' or (target == 'all_enabled' and cfg.mlsd.enable)
+        if target == 'mlsd' and not cfg.mlsd.enable:
+            errors.append(f"{mode}: target='mlsd' requires cfg.mlsd.enable=True.")
+        elif mlsd_requested and cfg.dte.N_b != 1:
+            errors.append(f'{mode}: Annex 178A MLSD requires cfg.dte.N_b=1.')
+    return tuple(errors)
+
+
 def validate_existing_project(draft: ExistingProjectDraft, destination: str | Path) -> tuple[str, ...]:
     """Check case identity, enabled channel inputs and the versioned runtime parser."""
     target = Path(destination).expanduser().resolve()
@@ -202,7 +219,8 @@ def validate_existing_project(draft: ExistingProjectDraft, destination: str | Pa
         try:
             if draft.target_version == "178A":
                 from ..com_excel_io_178A import excel_to_config_178A, excel_to_search_config_178A
-                excel_to_config_178A(str(temp_path))
+                configs = {mode: excel_to_config_178A(str(temp_path), run_mode=mode)
+                           for mode in ('single_run', 'search_sweep', 'search_final')}
                 excel_to_search_config_178A(str(temp_path))
             else:
                 from ..com_excel_io_93A import excel_to_config_93A, excel_to_search_config_93A

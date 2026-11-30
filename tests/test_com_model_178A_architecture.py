@@ -14,7 +14,6 @@ from serdes_coding.models.com_model_178A import (
     COM,
     COMChannelConfig,
     COMConfig,
-    COMPMFConfig,
     COMPMFRuntimeConfig,
     COMPMFStatus,
     COMPath,
@@ -47,7 +46,6 @@ def test_178a_config_and_status_leaves_are_version_owned() -> None:
     owned_types = (
         COMChannelConfig,
         COMConfig,
-        COMPMFConfig,
         COMPMFRuntimeConfig,
         COMPMFStatus,
         COMPath,
@@ -92,7 +90,6 @@ def test_178a_modules_import_cleanly_in_fresh_processes() -> None:
 
 def test_178a_migrated_leaf_contracts_preserve_only_shared_version_neutral_fields() -> None:
     for owned, previous in (
-        (COMPMFRuntimeConfig, com_93A.COMPMFRuntimeConfig),
         (COMSearchCandidate, com_93A.COMSearchCandidate),
     ):
         assert [(item.name, item.default, item.default_factory) for item in fields(owned)] == [
@@ -113,10 +110,8 @@ def test_178a_migrated_leaf_contracts_preserve_only_shared_version_neutral_field
         "next",
         "fext",
     ]
-    assert [item.name for item in fields(COMPMFConfig)] == [
-        item.name for item in fields(com_93A.COMPMFConfig)
-        if item.name != "gaussian_n_sigma"
-    ]
+    assert "pmf" not in {item.name for item in fields(COMConfig)}
+    assert "tap_abs_th" not in {item.name for item in fields(COMPMFRuntimeConfig)}
     assert [item.name for item in fields(COMSearchConfig)] == [
         "c_m2_values",
         "c_m1_values",

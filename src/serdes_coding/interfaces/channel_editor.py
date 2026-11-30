@@ -11,19 +11,45 @@ class ChannelEditor(ttk.LabelFrame):
         super().__init__(parent,text='Reference channels',padding=4)
         self.project_root=project_root
         self.on_change=on_change
+        self.version='178A'
         self.kind=tk.StringVar(value='victim')
-        defaults={'S4P Path':'','Port Order':'1,2,3,4','Use':'True'}
+        defaults={'S4P Path':'','Port Order':'0,1,2,3','Use':'True'}
         self.values={k:tk.StringVar(value=v) for k,v in defaults.items()}
-        self.tree=ttk.Treeview(self,columns=('kind',*COLUMNS),show='headings',height=3)
+        listing=ttk.Frame(self)
+        listing.pack(fill='x')
+        listing.columnconfigure(0,weight=1)
+        self.tree=ttk.Treeview(listing,columns=('kind',*COLUMNS),show='headings',height=8)
         for name in ('kind',*COLUMNS):
             self.tree.heading(name,text=name)
-            self.tree.column(name,width=350 if name=='S4P Path' else 95)
-        self.tree.pack(fill='x');self.tree.bind('<<TreeviewSelect>>',self.select)
-        form=ttk.Frame(self);form.pack(fill='x')
-        ttk.Combobox(form,textvariable=self.kind,values=('victim','fext','next'),width=7,state='readonly').pack(side='left')
-        for key,value in self.values.items():ttk.Entry(form,textvariable=value,width=34 if key=='S4P Path' else 10).pack(side='left',padx=2)
-        for label,command in [('S4P',self.browse),('Add',self.add),('Update',self.update_row),('Remove',self.remove)]:
-            ttk.Button(form,text=label,command=command).pack(side='left')
+            self.tree.column(name,width=700 if name=='S4P Path' else 100,stretch=name=='S4P Path')
+        self.tree.grid(row=0,column=0,sticky='ew')
+        scrollbar=ttk.Scrollbar(listing,orient='vertical',command=self.tree.yview)
+        scrollbar.grid(row=0,column=1,sticky='ns')
+        horizontal=ttk.Scrollbar(listing,orient='horizontal',command=self.tree.xview)
+        horizontal.grid(row=1,column=0,sticky='ew')
+        self.tree.configure(yscrollcommand=scrollbar.set,xscrollcommand=horizontal.set)
+        self.tree.bind('<<TreeviewSelect>>',self.select)
+
+        form=ttk.Frame(self)
+        form.pack(fill='x',pady=(6,0))
+        form.columnconfigure(1,weight=1)
+        ttk.Label(form,text='Channel kind').grid(row=0,column=0,sticky='w',padx=(0,6))
+        ttk.Combobox(form,textvariable=self.kind,values=('victim','fext','next'),width=10,state='readonly').grid(row=1,column=0,sticky='ew',padx=(0,6))
+        self.path_label=ttk.Label(form,text='Touchstone path (S2P/S4P)')
+        self.path_label.grid(row=0,column=1,sticky='w')
+        ttk.Entry(form,textvariable=self.values['S4P Path']).grid(row=1,column=1,sticky='ew')
+        self.browse_button=ttk.Button(form,text='Browse…',command=self.browse)
+        self.browse_button.grid(row=1,column=2,padx=6)
+        ttk.Label(form,text='Port order (0-based)').grid(row=0,column=3,sticky='w')
+        ttk.Entry(form,textvariable=self.values['Port Order'],width=14).grid(row=1,column=3,sticky='ew',padx=(0,6))
+        ttk.Label(form,text='Use channel').grid(row=0,column=4,sticky='w')
+        ttk.Combobox(form,textvariable=self.values['Use'],values=('True','False'),width=8,state='readonly').grid(row=1,column=4,sticky='ew')
+
+        actions=ttk.Frame(self)
+        actions.pack(fill='x',pady=(6,0))
+        ttk.Label(actions,text='Select a row above to update or remove it.').pack(side='left')
+        for label,command in [('Add channel',self.add),('Update selected',self.update_row),('Remove selected',self.remove)]:
+            ttk.Button(actions,text=label,command=command).pack(side='left',padx=(8,0))
 
     def select(self,*_):
         items=self.tree.selection()
@@ -31,8 +57,15 @@ class ChannelEditor(ttk.LabelFrame):
             values=self.tree.item(items[0],'values');self.kind.set(values[0])
             for key,value in zip(COLUMNS,values[1:]):self.values[key].set(value)
 
+    def set_version(self, version):
+        self.version=version
+        label='Touchstone path (S2P/S4P)' if version=='178A' else 'S4P path'
+        self.path_label.configure(text=label)
+        self.tree.heading('S4P Path',text=label)
+
     def browse(self):
-        path=filedialog.askopenfilename(initialdir=self.project_root/'reference_data/COM_channel_data',filetypes=[('Touchstone S4P','*.s4p')])
+        filetypes=[('Touchstone S2P/S4P','*.s2p *.s4p')] if self.version=='178A' else [('Touchstone S4P','*.s4p')]
+        path=filedialog.askopenfilename(initialdir=self.project_root/'reference_data/COM_channel_data',filetypes=filetypes)
         if path:self.values['S4P Path'].set(path)
 
     def row(self):return (self.kind.get(),*(v.get() for v in self.values.values()))
@@ -49,7 +82,10 @@ class ChannelEditor(ttk.LabelFrame):
         self.tree.delete(*self.tree.get_children())
         rows={}
         for field in draft.fields:
-            if field.sheet=='channels':rows.setdefault(field.row,{'kind':field.domain})[field.parameter.rsplit('.',1)[1]]=field.value
+            if field.sheet=='channels':
+                identity,column=field.parameter.rsplit('.',1)
+                kind=identity.split('[',1)[0].lower()
+                rows.setdefault(field.row,{'kind':kind})[column]=field.value
         for row in rows.values():
             if row.get('S4P Path') and hasattr(draft,'source_path'):
                 from ..io.com_excel_common import _resolve_channel_path

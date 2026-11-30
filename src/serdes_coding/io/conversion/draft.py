@@ -102,7 +102,7 @@ class ConversionDraft:
         except (KeyError, ValueError) as error:
             errors.append(str(error))
         from .channels import channel_errors
-        errors.extend(channel_errors(self.fields))
+        errors.extend(channel_errors(self.fields, self.target_version))
         return tuple(dict.fromkeys(errors))
 
 

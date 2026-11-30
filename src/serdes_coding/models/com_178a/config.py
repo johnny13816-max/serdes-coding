@@ -370,7 +370,6 @@ class COMNumericalControlConfig(COMDataclassText):
     fine_grid_df: float = 1e6
     relative_threshold: Optional[float] = 1e-3
     absolute_threshold: Optional[float] = None
-    pmf_grid_quality: Literal["coarse", "fine"] = "fine"
     pmf_keep_mass: float = float(1 - 1e-5)
     response_tap_threshold: Optional[float] = None
     pmf_convolution_method: Literal["fft", "linear"] = "fft"
@@ -392,7 +391,6 @@ class COMNumericalControlConfig(COMDataclassText):
                 self._field("absolute_threshold", "absolute response threshold", stored_unit="response amplitude"),
                 self._field("eq_ch_imp_len", "impairment eq-channel record length", stored_unit="policy"),
                 self._field("num_trunc_ui", "truncated record length", stored_unit="UI count"),
-                self._field("pmf_grid_quality", "legacy PMF grid quality", stored_unit="policy"),
                 self._field("pmf_keep_mass", "retained PMF mass", stored_unit="dimensionless probability"),
                 self._field("response_tap_threshold", "response tap threshold", stored_unit="V"),
                 self._field("pmf_convolution_method", "PMF convolution method", stored_unit="policy"),
@@ -452,10 +450,6 @@ class COMNumericalControlConfig(COMDataclassText):
                     "eq_ch_imp_len='truncated' requires even num_trunc_ui so the PSD includes Nyquist."
                 )
             self.num_trunc_ui = int(self.num_trunc_ui)
-        if self.pmf_grid_quality not in {"coarse", "fine"}:
-            raise ValueError(
-                "COMNumericalControlConfig.pmf_grid_quality must be 'coarse' or 'fine'."
-            )
         self.pmf_keep_mass = float(self.pmf_keep_mass)
         if not np.isfinite(self.pmf_keep_mass) or not 0.0 < self.pmf_keep_mass <= 1.0:
             raise ValueError(
@@ -464,90 +458,15 @@ class COMNumericalControlConfig(COMDataclassText):
 
 
 @dataclass(repr=False)
-class COMPMFConfig(_LeafConfigText):
-    """
-    PMF-domain configuration for Annex 178A interference/noise distributions.
-
-    This legacy-compatible config owns PMF support, tap threshold, and mass
-    controls. New voltage-grid selection is owned by ``COMPMFGridControl``.
-    """
-    _FIELD_UNITS = {
-        "dy_override": "V",
-        "dy_rel_As": "relative amplitude",
-        "dy_abs_max": "V",
-        "tap_abs_th_override": "V",
-        "tap_rel_As": "relative amplitude",
-        "keep_mass": "probability",
-    }
-    dy_override: Optional[float] = None # unit: V, explicit PMF amplitude grid step; if None derive from As
-    dy_rel_As: float = 1e-3           # unit: dimensionless, default dy limit = 0.1% of As (from spec)
-    dy_abs_max: float = 0.01e-3       # unit: V, default dy absolute limit = 0.01 mV (from spec)
-    tap_abs_th_override: Optional[float] = None # unit: V, explicit tap threshold; if None derive from As
-    tap_rel_As: float = 1e-3          # unit: dimensionless, ignore pulse terms below 0.1% of As (from spec)
-    keep_mass: float = float(1 - 1e-5) # unit: probability, optional PMF truncation target
-
-    def __post_init__(self) -> None:
-        if self.dy_override is not None:
-            self.dy_override = float(self.dy_override)
-            if not np.isfinite(self.dy_override) or self.dy_override <= 0.0:
-                raise ValueError("COMPMFConfig.dy_override must be finite and positive.")
-
-        if self.tap_abs_th_override is not None:
-            self.tap_abs_th_override = float(self.tap_abs_th_override)
-            if not np.isfinite(self.tap_abs_th_override) or self.tap_abs_th_override < 0.0:
-                raise ValueError("COMPMFConfig.tap_abs_th_override must be finite and non-negative.")
-
-        for name in ("dy_rel_As", "dy_abs_max", "tap_rel_As"):
-            value = float(getattr(self, name))
-            if not np.isfinite(value) or value <= 0.0:
-                raise ValueError(f"COMPMFConfig.{name} must be finite and positive.")
-            setattr(self, name, value)
-
-        self.keep_mass = float(self.keep_mass)
-        if not np.isfinite(self.keep_mass) or self.keep_mass <= 0.0 or self.keep_mass > 1.0:
-            raise ValueError("COMPMFConfig.keep_mass must be finite and in (0, 1].")
-
-    def resolve(
-        self,
-        As: float,
-        grid_quality: Literal["coarse", "fine"] = "fine",
-    ) -> 'COMPMFRuntimeConfig':
-        As_abs = abs(float(As))
-        if not np.isfinite(As_abs) or As_abs <= 0.0:
-            raise ValueError("As must be finite and positive to resolve COMPMFConfig.")
-        if grid_quality not in {"coarse", "fine"}:
-            raise ValueError("grid_quality must be 'coarse' or 'fine'.")
-
-        if self.dy_override is not None:
-            dy = self.dy_override
-        elif grid_quality == "coarse":
-            dy = self.dy_rel_As * As_abs
-        else:
-            dy = min(self.dy_abs_max, self.dy_rel_As * As_abs)
-        tap_abs_th = (
-            self.tap_abs_th_override
-            if self.tap_abs_th_override is not None
-            else self.tap_rel_As * As_abs
-        )
-        return COMPMFRuntimeConfig(
-            dy=dy,
-            tap_abs_th=tap_abs_th,
-            keep_mass=self.keep_mass,
-            gaussian_n_sigma=GAUSSIAN_SUPPORT_N_SIGMA,
-        )
-
-@dataclass(repr=False)
 class COMPMFRuntimeConfig(_LeafConfigText):
     """Resolved PMF numerical settings for one COM run."""
     _FIELD_UNITS = {
         "dy": "V",
-        "tap_abs_th": "V",
         "response_tap_threshold": "V",
         "keep_mass": "probability",
         "gaussian_n_sigma": "sigma count",
     }
     dy: float                         # unit: V, resolved PMF amplitude grid step
-    tap_abs_th: float                 # unit: V, resolved absolute tap threshold
     keep_mass: float                  # unit: probability
     gaussian_n_sigma: float           # unit: sigma
     convolution_method: Literal["fft", "linear"] = "fft"
@@ -565,10 +484,6 @@ class COMPMFRuntimeConfig(_LeafConfigText):
             if not np.isfinite(value) or value <= 0.0:
                 raise ValueError(f"COMPMFRuntimeConfig.{name} must be finite and positive.")
             setattr(self, name, value)
-
-        self.tap_abs_th = float(self.tap_abs_th)
-        if not np.isfinite(self.tap_abs_th) or self.tap_abs_th < 0.0:
-            raise ValueError("COMPMFRuntimeConfig.tap_abs_th must be finite and non-negative.")
 
         self.keep_mass = float(self.keep_mass)
         if not np.isfinite(self.keep_mass) or self.keep_mass <= 0.0 or self.keep_mass > 1.0:
@@ -992,9 +907,7 @@ class COMDTEConfig(COMDataclassText):
 class COMRunConfig(COMDataclassText):
     """Stage target and numerical controls for one 178A execution profile."""
     target: Literal["mse", "dfe", "mlsd", "all_enabled"] = "dfe"
-    pmf_grid_quality: Literal["coarse", "fine"] = "fine"
     pmf_keep_mass: float = float(1 - 1e-5)
-    pmf_dy_override: Optional[float] = None  # V; bypass derived PMF grid step when set
     adc_input_pmf_grid: Optional[COMPMFGridControl] = None
     final_pmf_grid: Optional[COMPMFGridControl] = None
     floating_mode: Literal["heuristic", "simplified", "spec-defined"] = "heuristic"
@@ -1010,9 +923,7 @@ class COMRunConfig(COMDataclassText):
                 self._field("pos_coarse_stride", "coarse sampling stride", stored_unit="sample count"),
             )),
             TextSection("PMF precision", (
-                self._field("pmf_grid_quality", "PMF grid quality", stored_unit="policy"),
                 self._field("pmf_keep_mass", "retained PMF mass", stored_unit="dimensionless probability"),
-                self._field("pmf_dy_override", "PMF voltage-grid spacing override", stored_unit="V", display_unit="mV", scale=1e3),
                 self._field("adc_input_pmf_grid", "effective ADC-input PMF grid", stored_unit="configuration"),
                 self._field("final_pmf_grid", "effective final PMF grid", stored_unit="configuration"),
             )),
@@ -1021,7 +932,6 @@ class COMRunConfig(COMDataclassText):
     def _repr_fields(self) -> tuple[TextField, ...]:
         return (
             self._field("target", "terminal calculation target", stored_unit="policy"),
-            self._field("pmf_grid_quality", "PMF grid quality", stored_unit="policy"),
         )
 
     def __post_init__(self) -> None:
@@ -1029,15 +939,9 @@ class COMRunConfig(COMDataclassText):
             raise ValueError(
                 "COMRunConfig.target must be 'mse', 'dfe', 'mlsd', or 'all_enabled'."
             )
-        if self.pmf_grid_quality not in {"coarse", "fine"}:
-            raise ValueError("COMRunConfig.pmf_grid_quality must be 'coarse' or 'fine'.")
         self.pmf_keep_mass = float(self.pmf_keep_mass)
         if not np.isfinite(self.pmf_keep_mass) or not 0.0 < self.pmf_keep_mass <= 1.0:
             raise ValueError("COMRunConfig.pmf_keep_mass must be finite and in (0, 1].")
-        if self.pmf_dy_override is not None:
-            self.pmf_dy_override = float(self.pmf_dy_override)
-            if not np.isfinite(self.pmf_dy_override) or self.pmf_dy_override <= 0.0:
-                raise ValueError("COMRunConfig.pmf_dy_override must be finite and positive.")
         for name in ("adc_input_pmf_grid", "final_pmf_grid"):
             value = getattr(self, name)
             if value is not None and not isinstance(value, COMPMFGridControl):
@@ -1059,7 +963,7 @@ class COMRunProfiles(COMDataclassText):
     """Adapter-only workbook profiles; never stored in runtime COMConfig."""
     single_run: COMRunConfig = field(default_factory=COMRunConfig)
     search_sweep: COMRunConfig = field(
-        default_factory=lambda: COMRunConfig(target="mse", pmf_grid_quality="coarse")
+        default_factory=lambda: COMRunConfig(target="mse")
     )
     search_final: COMRunConfig = field(default_factory=COMRunConfig)
     search_group_size: int = 100
@@ -1244,7 +1148,6 @@ class COMAlgorithmPolicyConfig(COMDataclassText):
     ctle_pulse_realization: Literal["continuous_tf", "bilinear_iir", "bilinear_fine_grid"] = "continuous_tf"
     floating_mode: Literal["heuristic", "simplified", "spec-defined"] = "heuristic"
     pmf_projection_method: Literal["linear", "nearest"] = "linear"
-    xtalk_pmf_accumulation: Literal["pathwise_convolution"] = "pathwise_convolution"
     pdf_to_pmf_method: Literal["bin_integral", "pmf_sample"] = "bin_integral"
     pmf_scaling_method: Literal["mass_deposit", "interpolate_ordinates"] = "mass_deposit"
     final_adc_pmf_projection: Literal["annex_d3", "reference_support"] = "annex_d3"
@@ -1271,7 +1174,6 @@ class COMAlgorithmPolicyConfig(COMDataclassText):
             )),
             TextSection("PMF methods", (
                 self._field("pmf_projection_method", "PMF projection method", stored_unit="policy"),
-                self._field("xtalk_pmf_accumulation", "crosstalk accumulation", stored_unit="policy"),
                 self._field("pdf_to_pmf_method", "PDF-to-PMF discretization", stored_unit="policy"),
                 self._field("pmf_scaling_method", "PMF scaling", stored_unit="policy"),
             )),
@@ -1301,7 +1203,6 @@ class COMAlgorithmPolicyConfig(COMDataclassText):
             "ctle_pulse_realization": {"continuous_tf", "bilinear_iir", "bilinear_fine_grid"},
             "floating_mode": {"heuristic", "simplified", "spec-defined"},
             "pmf_projection_method": {"linear", "nearest"},
-            "xtalk_pmf_accumulation": {"pathwise_convolution"},
             "pdf_to_pmf_method": {"bin_integral", "pmf_sample"},
             "pmf_scaling_method": {"mass_deposit", "interpolate_ordinates"},
             "final_adc_pmf_projection": {"annex_d3", "reference_support"},
@@ -1345,7 +1246,6 @@ class COMConfig(COMDataclassText):
     imp: COMImpairmentConfig          # unit contract: V/UI/noise PSD units
     DER_0: float                      # unit: dimensionless, target detector error ratio
     src: COMSourceConfig              # block-source artifact bindings and interpretation metadata
-    pmf: COMPMFConfig = field(default_factory=COMPMFConfig) # unit contract: PMF amplitude grid and numerical controls
     mlsd: COMMLSDConfig = field(default_factory=COMMLSDConfig)
     alg: COMAlgorithmPolicyConfig = field(default_factory=COMAlgorithmPolicyConfig)
     num: COMNumericalControlConfig = field(default_factory=COMNumericalControlConfig)
@@ -1371,7 +1271,6 @@ class COMConfig(COMDataclassText):
                 self._field("filter", "filters", stored_unit="configuration"),
                 self._field("dte", "discrete-time equalizer", stored_unit="configuration"),
                 self._field("imp", "impairments", stored_unit="configuration"),
-                self._field("pmf", "PMF", stored_unit="configuration"),
                 self._field("num", "numerical controls", stored_unit="configuration"),
                 self._field("srch", "search controls", stored_unit="configuration"),
                 self._field("mlsd", "MLSD", stored_unit="configuration"),

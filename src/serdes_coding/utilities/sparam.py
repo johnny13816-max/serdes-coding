@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Literal, Optional, Union, cast
 
 import numpy as np
 import skrf as rf
+from ..plotting import plot_sparameter
 
 from .link import (
     LinkConfig,
@@ -615,13 +616,15 @@ class SparamModel:
     def _magnitude_db(response: np.ndarray) -> np.ndarray:
         return 20 * np.log10(np.maximum(np.abs(response), np.finfo(float).tiny))
 
-    def _finish_frequency_plot(self, ax: Any, save_path: str, show: bool = True) -> Any:
+    def _finish_frequency_plot(self, ax: Any, save_path: str, show: bool = True, *, created_ax: bool = True) -> Any:
         plt = self._plt()
         fig = ax.figure
-        fig.tight_layout()
+        if created_ax or save_path:
+            fig.tight_layout()
         if save_path:
             fig.savefig(save_path, bbox_inches="tight")
-            plt.close(fig)
+            if created_ax:
+                plt.close(fig)
         elif show:
             fig.canvas.draw_idle()
             plt.show()
@@ -742,7 +745,7 @@ class SparamModel:
         xlim:
             Optional frequency limits in Hz.
         save_path:
-            Optional output path. If provided, save the figure and close it.
+            Optional output path. Save the figure; close it only if created here.
         label:
             Optional curve label. Useful when overlaying multiple channels.
         auto_ylim:
@@ -758,7 +761,7 @@ class SparamModel:
         if created_ax:
             _, ax = self._plt().subplots()
         il_db = self._magnitude_db(self.sdd21)
-        ax.plot(self.freqs / 1e9, il_db, label=label or "Sdd21", **kwargs)
+        plot_sparameter(self.freqs / 1e9, il_db, representation="value", ax=ax, label=label or "Sdd21", **kwargs)
         if logx:
             ax.set_xscale("log")
         ax.set_xlabel("Frequency (GHz)")
@@ -768,7 +771,7 @@ class SparamModel:
         self._apply_frequency_plot_style(ax, xlim=xlim, x_scale=1e-9, y_values=il_db, auto_ylim=auto_ylim)
         if annotate_f is not None:
             self.annotate_IL(ax, annotate_f, label=annotate_label)
-        return self._finish_frequency_plot(ax, save_path, show=created_ax)
+        return self._finish_frequency_plot(ax, save_path, show=created_ax, created_ax=created_ax)
 
     def annotate_IL(self, ax: Any, f: float, label: str = "IL") -> Any:
         """Annotate insertion loss Sdd21 at a specific frequency."""
@@ -893,7 +896,7 @@ class SparamModel:
         xlim:
             Optional frequency limits in Hz.
         save_path:
-            Optional output path. If provided, save the figure and close it.
+            Optional output path. Save the figure; close it only if created here.
         label:
             Optional label prefix. Useful when overlaying multiple channels.
         auto_ylim:
@@ -909,17 +912,17 @@ class SparamModel:
         if port == "input":
             y = self._magnitude_db(self.sdd11)
             plotted.append(y)
-            ax.plot(self.freqs / 1e9, y, label=f"{prefix}Sdd11", **kwargs)
+            plot_sparameter(self.freqs / 1e9, y, representation="value", ax=ax, label=f"{prefix}Sdd11", **kwargs)
         elif port == "output":
             y = self._magnitude_db(self.sdd22)
             plotted.append(y)
-            ax.plot(self.freqs / 1e9, y, label=f"{prefix}Sdd22", **kwargs)
+            plot_sparameter(self.freqs / 1e9, y, representation="value", ax=ax, label=f"{prefix}Sdd22", **kwargs)
         elif port == "both":
             y11 = self._magnitude_db(self.sdd11)
             y22 = self._magnitude_db(self.sdd22)
             plotted.extend([y11, y22])
-            ax.plot(self.freqs / 1e9, y11, label=f"{prefix}Sdd11", **kwargs)
-            ax.plot(self.freqs / 1e9, y22, label=f"{prefix}Sdd22", **kwargs)
+            plot_sparameter(self.freqs / 1e9, y11, representation="value", ax=ax, label=f"{prefix}Sdd11", **kwargs)
+            plot_sparameter(self.freqs / 1e9, y22, representation="value", ax=ax, label=f"{prefix}Sdd22", **kwargs)
         else:
             raise ValueError('port must be "input", "output", or "both".')
         if logx:
@@ -930,7 +933,7 @@ class SparamModel:
         ax.legend()
         y_values = np.vstack(plotted) if plotted else None
         self._apply_frequency_plot_style(ax, xlim=xlim, x_scale=1e-9, y_values=y_values, auto_ylim=auto_ylim)
-        return self._finish_frequency_plot(ax, save_path, show=created_ax)
+        return self._finish_frequency_plot(ax, save_path, show=created_ax, created_ax=created_ax)
 
     def plot_phase(
         self,
@@ -958,7 +961,7 @@ class SparamModel:
         xlim:
             Optional frequency limits in Hz.
         save_path:
-            Optional output path. If provided, save the figure and close it.
+            Optional output path. Save the figure; close it only if created here.
         label:
             Optional curve label. Useful when overlaying multiple channels.
         auto_ylim:
@@ -973,7 +976,7 @@ class SparamModel:
         if unwrap:
             phase = np.unwrap(phase)
         phase_deg = np.rad2deg(phase)
-        ax.plot(self.freqs / 1e9, phase_deg, label=label or "Sdd21 phase", **kwargs)
+        plot_sparameter(self.freqs / 1e9, phase_deg, representation="value", ax=ax, label=label or "Sdd21 phase", **kwargs)
         if logx:
             ax.set_xscale("log")
         ax.set_xlabel("Frequency (GHz)")
@@ -981,7 +984,7 @@ class SparamModel:
         ax.set_title("Sdd21 Phase")
         ax.legend()
         self._apply_frequency_plot_style(ax, xlim=xlim, x_scale=1e-9, y_values=phase_deg, auto_ylim=auto_ylim)
-        return self._finish_frequency_plot(ax, save_path, show=created_ax)
+        return self._finish_frequency_plot(ax, save_path, show=created_ax, created_ax=created_ax)
 
     def plot_sdd(
         self,
@@ -998,14 +1001,14 @@ class SparamModel:
         ----------
         ax:
             Optional matplotlib axes. If provided, draw on this axes and leave
-            display / close behavior to the caller unless save_path is set.
+            display and close behavior to the caller.
         logx:
             Whether to use a logarithmic frequency axis.
         xlim:
             Optional frequency limits in Hz.
         save_path:
-            Optional output path. If provided, save the figure and close it;
-            otherwise show the figure immediately.
+            Optional output path. Save the figure; close it only if created here.
+            Without a path, show only when this method created the figure.
         auto_ylim:
             If True, set y-limits from the plotted frequency range.
         """
@@ -1018,10 +1021,8 @@ class SparamModel:
             self._magnitude_db(self.sdd21),
             self._magnitude_db(self.sdd22),
         ])
-        ax.plot(self.freqs / 1e9, y_values[0], label="Sdd11")
-        ax.plot(self.freqs / 1e9, y_values[1], label="Sdd12")
-        ax.plot(self.freqs / 1e9, y_values[2], label="Sdd21")
-        ax.plot(self.freqs / 1e9, y_values[3], label="Sdd22")
+        for y, label in zip(y_values, ("Sdd11", "Sdd12", "Sdd21", "Sdd22")):
+            plot_sparameter(self.freqs / 1e9, y, representation="value", ax=ax, label=label)
         if logx:
             ax.set_xscale("log")
         ax.set_xlabel("Frequency (GHz)")
@@ -1029,7 +1030,7 @@ class SparamModel:
         ax.set_title("Sdd Parameters")
         ax.legend()
         self._apply_frequency_plot_style(ax, xlim=xlim, x_scale=1e-9, y_values=y_values, auto_ylim=auto_ylim)
-        return self._finish_frequency_plot(ax, save_path, show=created_ax)
+        return self._finish_frequency_plot(ax, save_path, show=created_ax, created_ax=created_ax)
 
     def plot_smith(
         self,
@@ -1241,19 +1242,21 @@ class SparamModel:
         ax: Optional[Axes] = None,
         save_path: str = "",
         x_unit: Literal["ui", "ns"] = "ui",
-        x_origin: Literal["start", "max"] = "max",
+        x_origin: Literal["start", "max", "index"] = "max",
         xlim_ui: Optional[tuple[float, float]] = None,
         gamma_src: Union[float, complex, np.ndarray] = 0.0,
         gamma_load: Union[float, complex, np.ndarray] = 0.0,
         dc: Literal["hold", "skrf", "error"] = "hold",
         label: str | None = None,
         normalize_main_cursor: bool = False,
+        *,
+        reference_index: Optional[int] = None,
     ) -> Axes:
         """
         Debug-plot the SBR of one S-domain scalar response.
 
-        Parameters are the same as plot_ir(), with normalize_main_cursor passed
-        through to LinkSegment.plot_sbr(). This is a diagnostic convenience and
+        Parameters are the same as plot_ir(), with normalize_main_cursor and
+        reference_index passed through to LinkSegment.plot_sbr(). This is a diagnostic convenience and
         does not replace the formal COM pulse/SBR path.
         """
         seg = self._debug_LinkSegment(
@@ -1271,6 +1274,7 @@ class SparamModel:
             xlim_ui=xlim_ui,
             label=label,
             normalize_main_cursor=normalize_main_cursor,
+            reference_index=reference_index,
         )
 
     # ---- immutable / copy-returning operations ----

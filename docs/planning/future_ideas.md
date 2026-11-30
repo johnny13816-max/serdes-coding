@@ -6,44 +6,31 @@
 
 這份文件記錄未來可能加入的 module、method、validation flow。它不是 issue tracker，而是避免已討論過的想法遺失。
 
-## 近期優先項目
+## 交接後待評估
 
-0. Public GitHub Actions split search — **implemented; release validation remains**
-   - `prepare → partial → finalize → verify` 已由 GitHub Actions 執行。
-   - v1.0 尚需在 current release candidate 以 `sicopr_reference_v1`、
-     `search_final.target=all_enabled` 完成正式 Akinwale full search。
+- 使用者以無 crosstalk case 親自完成設定與 single run；交付前確認公司可接收的
+  程式、資料及環境。參見 [GUI 指南](../operations/config_gui.md)和
+  [交接入口](../operations/company_agent_handoff.md)。
+- 是否需要可完整重建 `COMStatus` 的 durable output，依後續分析需求決定。
+- 公司 TX/RX on-die、CTLE 和 channel 的 S-parameter 串接及 package／filter
+  邊界尚待公司模型與 reference plane 明確後決定。
+- 其他 reference config mapping、project → Ad Hoc 匯出、完整 search 或 release
+  驗證均按實際需求評估，不視為當前交接必備。
 
-1. COM v1.0 release
-   - 正式 scope 與 gate 見
-     [`../operations/v1_0_release_gate.md`](../operations/v1_0_release_gate.md)。
-   - 目前優先完成 versioned execution profile、local all-enabled-target smoke、
-     GitHub Akinwale full search、93A support boundary 與 durable output audit。
+## 其他候選方向
 
-2. Single-run full output
-   - 定義 durable output 格式。
-   - 目標是可以重建某次 `COMStatus`。
-   - 需要包含 config snapshot、paths、DFE、imp、PMF、COM、debug plots。
+以下是待按實際需求評估的想法，不是已核准開發項目；實作狀態及現行設定以
+程式與版本文件為準。已存在的 template、Ad Hoc → project → runtime 轉換及
+config/status 分工不再列為新建工作。
 
-3. Excel input contract
-   - 進行中：已建立 labelled Ad Hoc parser registry、178A D3p2 CAKR source snapshot、conversion draft 與人工覆寫 GUI。
-   - 完成 project-owned template 的 mapping validation。
-   - 確認 PyChOpMarg/PyCOM reference config 是否正確 mapping 到目前 template。
-   - 前處理 adapter 不放入 COM algorithm core。
-   - 建立雙向離線 preprocessing adapter：
-     - `adhoc_to_project_config()`：將 COM Ad Hoc Config 轉為 versioned Project Config，例如 `config_93A.xlsx` 或 `config_178A.xlsx`。
-     - `project_to_adhoc_config()`：將 Project Config 匯出為 COM Ad Hoc 對外溝通格式。
-   - 固定三層名稱與邊界：`Ad Hoc Config -> Project Config -> Runtime Config`；runtime `excel_to_config_*()` 只處理 Project Config，不直接解析或輸出 Ad Hoc Config。
-   - `Include PCB` mapping：`0` 對應所有 `partial_host.enable=False`；`1` 對應 Tx/Rx 兩端 enable；`2` 對應 Rx-only enable。各 path 的 host length 必須依 COM Ad Hoc `add_brd.m` 的 path-specific `z_bp` selection 映射。
-
-4. COM module cleanup
-   - 先移出 Excel I/O。
-   - 再移出 reference adapter。
-   - 再移出 smoke test。
-   - 最後才拆 config/status/formula。
-
-5. Project template creation
-   - 未來通過現行 loader 與 schema 檢查的模板放在 `cases/_templates/<model>/config.xlsx`。
-   - 正式模板建立前不保留舊版、不可執行或空的 placeholder workbook。
+- Durable output：若需要完整重建單次 `COMStatus`，先定義版本化格式與必要資料，
+  包含 config snapshot、paths、DFE、imp、PMF、COM 與 debug plots。
+- 外部設定：視需要驗證更多 reference config 的 mapping，或評估 project →
+  Ad Hoc 匯出；前處理維持在 algorithm core 之外。涉及 `Include PCB` 時，
+  須另核對 source 的模式、各 path 的 host length 與 `z_bp` 選擇。
+- Release/full search：僅在需要正式 release 時重新確認
+  [release gate](../operations/v1_0_release_gate.md) 與現行執行設定；舊 profile
+  名稱和歷史執行計畫不應當作現行操作指令。
 
 ## COM / 93A Core
 
@@ -174,9 +161,9 @@
    - 檢查 `fir_filter()` tap pruning 與 93A threshold。
 
 
-## Deferred: development validation entry (2026-09-15)
+## Deferred: development validation entry
 
-Keep the current production workflow (branch + case_id). Defer this design until after today's 178A full search; no workflow or runtime changes are authorized by this note.
+以下是重用 search artifacts 的候選方向；不授權改變目前 production workflow 或 runtime。
 
 - Add a separate development-validation entry, sharing the production runner.
 - Allow selecting an existing Actions run/artifact to rerun finalize without recomputing partial results.

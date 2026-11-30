@@ -5,6 +5,9 @@
 平台範圍宣告，不是 IEEE compliance、官方 SiCoPR equivalence 或實體 IC
 correlation 宣告。
 
+> 下表是 2026-10-27 的驗證快照，不是目前工作樹或新 release candidate 的通過證明。
+> 移交公司不等於 v1.0 release；現況摘要見 [公司端交接](company_agent_handoff.md)。
+
 ## Release scope
 
 v1.0 必須同時涵蓋：

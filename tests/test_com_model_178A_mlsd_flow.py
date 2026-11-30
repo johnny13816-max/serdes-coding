@@ -61,7 +61,7 @@ def test_added_noise_owner_selects_both_complete_results():
 def test_gaussian_owner_matches_existing_solver():
     receiver = SampledPSD.from_constant(np.linspace(0, np.pi, 5), 0.1, 8.0)
     post = SimpleNamespace(psd=SimpleNamespace(S_rn=receiver, sigma_G=0.1))
-    cfg = COMPMFRuntimeConfig(dy=0.01, tap_abs_th=0.0, keep_mass=1.0, gaussian_n_sigma=8.0)
+    cfg = COMPMFRuntimeConfig(dy=0.01, keep_mass=1.0, gaussian_n_sigma=8.0)
     impulse = Pmf1D(dx=0.01, st_idx=0, pmf=np.array([1.0]))
     gaussian = Pmf1D.gaussian(mu=0.0, sigma=0.1, dx=0.01, n_sigma=8.0, unit="volt")
     pmf = COMPMFStatus(dy=0.01, tap_abs_th=0.0, p_ISI=impulse, p_XT=impulse,

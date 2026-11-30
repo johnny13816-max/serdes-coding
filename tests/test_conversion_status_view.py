@@ -128,7 +128,8 @@ class TestConversionStatusView(unittest.TestCase):
         project_root = Path(__file__).resolve().parents[1]
         paths = sorted((project_root / "cases").glob("*/178A/config.xlsx"))
         populated = [path for path in paths if "_templates" not in path.parts]
-        self.assertEqual(len(populated), 8)
+        # The set of available cases is user-managed and may change.
+        self.assertTrue(populated)
         for path in populated:
             cfg = excel_to_config_178A(str(path))
             search = excel_to_search_config_178A(str(path))
@@ -167,7 +168,7 @@ class TestConversionStatusView(unittest.TestCase):
                 self.assertIsNone(values[f"{prefix}.dy_override"])
             self.assertNotIn("dy_rel_As", values)
             self.assertNotIn("dy_abs_max", values)
-            self.assertEqual(values["tap_rel_As"], 0.001)
+            self.assertNotIn("tap_rel_As", values)
             self.assertNotIn("gaussian_n_sigma", values)
         finally:
             workbook.close()
@@ -190,8 +191,8 @@ class TestConversionStatusView(unittest.TestCase):
     def test_178a_mapping_does_not_use_rx_pre_tap_length_as_tx_main_index(self):
         project_root = Path(__file__).resolve().parents[1]
         source = (
-            project_root / "reference_data" / "COM_adhoc_config" / "hansel"
-            / "config_com_dj_200G_CAKR_178_PKGA_06_2_2025__Case1_TXLEOn.xlsx"
+            project_root / "reference_data" / "COM_adhoc_config" / "sicopr"
+            / "config_com_dj_200G_CAKR_178_PKGA_06_2_2025__Case1.xlsx"
         )
         draft = build_project_config_draft(
             source,
@@ -205,8 +206,8 @@ class TestConversionStatusView(unittest.TestCase):
     def test_178a_missing_mlsd_trunc_is_an_error_but_delta_com_an_may_be_empty(self):
         project_root = Path(__file__).resolve().parents[1]
         source = (
-            project_root / "reference_data" / "COM_adhoc_config" / "hansel"
-            / "config_com_dj_200G_CAKR_178_PKGA_06_2_2025__Case1_TXLEOn.xlsx"
+            project_root / "reference_data" / "COM_adhoc_config" / "sicopr"
+            / "config_com_dj_200G_CAKR_178_PKGA_06_2_2025__Case1.xlsx"
         )
         draft = build_project_config_draft(
             source,

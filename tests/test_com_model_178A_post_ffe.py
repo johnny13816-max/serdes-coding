@@ -19,11 +19,14 @@ class TestPostFFEImpairment178A(unittest.TestCase):
     def setUpClass(cls) -> None:
         root = Path(__file__).resolve().parents[1]
         cfg = excel_to_config_178A(
-            str(root / "cases" / "case_260915_full" / "178A" / "config.xlsx"),
+            str(root / "cases" / "sicopr_akinwale_vendorx_22db" / "178A" / "config.xlsx"),
             run_mode="single_run",
         )
         cls.cfg = replace(
             cfg,
+            alg=replace(cfg.alg, final_com_vqc_convention="selected_phase_adc_input",
+                        final_adc_pmf_projection="annex_d3"),
+            exe=replace(cfg.exe, target="all_enabled"),
             filter=replace(
                 cfg.filter,
                 c_m2=0.06,
@@ -37,7 +40,7 @@ class TestPostFFEImpairment178A(unittest.TestCase):
         cls.status = cls.model.run(progress=False)
 
     def test_final_adc_owner_disabled_and_invalid(self) -> None:
-        pmf_cfg = _resolve_final_com_pmf_config(self.cfg.pmf, self.status.imp.As, self.cfg.num)
+        pmf_cfg = _resolve_final_com_pmf_config(self.status.imp.As, self.cfg.num)
         for adc_input in (None, SimpleNamespace(method="disabled")):
             disabled = SimpleNamespace(post_ffe=SimpleNamespace(adc_input=adc_input))
             p_qn, vqc, delta = self.model._build_final_adc_quantization(disabled, None, None, pmf_cfg)
@@ -156,7 +159,11 @@ class TestPostFFEImpairment178A(unittest.TestCase):
     def test_reference_quantization_skips_compressed_tap_position(self) -> None:
         cfg = replace(
             self.cfg,
-            alg=replace(self.cfg.alg, final_com_vqc_convention="sicopr_final_reconstruction"),
+            alg=replace(
+                self.cfg.alg,
+                final_com_vqc_convention="sicopr_final_reconstruction",
+                final_adc_pmf_projection="reference_support",
+            ),
             num=replace(self.cfg.num, final_pmf_grid=replace(
                 self.cfg.num.final_pmf_grid, dy_override=1e-3,
             )),
@@ -192,7 +199,11 @@ class TestPostFFEImpairment178A(unittest.TestCase):
                 np.testing.assert_array_equal(captured[0], expected)
 
         # The D3.2 path retains all taps, including the physical main tap.
-        spec_cfg = replace(cfg, alg=replace(cfg.alg, final_com_vqc_convention="selected_phase_adc_input"))
+        spec_cfg = replace(cfg, alg=replace(
+            cfg.alg,
+            final_com_vqc_convention="selected_phase_adc_input",
+            final_adc_pmf_projection="annex_d3",
+        ))
         taps = np.zeros(cfg.dte.N_max)
         taps[main] = 1.0
         captured = []

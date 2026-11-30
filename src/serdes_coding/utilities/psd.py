@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, Optional, Union
 
 import numpy as np
+from ..plotting import plot_psd
 
 if TYPE_CHECKING:
     from matplotlib.axes import Axes
@@ -405,7 +406,7 @@ class ContinuousPSD:
         ax:
             Optional matplotlib Axes.
         save_path:
-            Optional output path. If provided, save and close the figure.
+            Optional output path. Save the figure; close it only if created here.
         xlim:
             Optional frequency limits in Hz.
         label:
@@ -429,7 +430,7 @@ class ContinuousPSD:
             freqs = freqs[mask]
             psd = psd[mask]
 
-        ax.plot(freqs / 1e9, psd, label=label)
+        plot_psd(freqs / 1e9, psd, ax=ax, label=label)
         if label is not None:
             ax.legend()
         ax.set_xlabel("Frequency (GHz)")
@@ -438,7 +439,8 @@ class ContinuousPSD:
         ax.grid(True)
 
         fig = ax.figure
-        fig.tight_layout()
+        if created_ax or save_path:
+            fig.tight_layout()
         if save_path:
             fig.savefig(save_path, bbox_inches="tight")
             if created_ax:
@@ -694,9 +696,9 @@ class SampledPSD:
         ax:
             Optional matplotlib Axes.
         save_path:
-            Optional output path. If provided, save and close the figure.
+            Optional output path. Save the figure; close it only if created here.
         xlim:
-            Optional theta limits in rad/sample.
+            Optional limits on the selected axis: Hz for CT, rad/sample for DT.
         label:
             Optional curve label.
         x_axis:
@@ -725,7 +727,7 @@ class SampledPSD:
             x_values = x_values[mask]
             psd = psd[mask]
 
-        ax.plot(x_values, psd, label=label)
+        plot_psd(x_values, psd, ax=ax, label=label)
         if label is not None:
             ax.legend()
         if x_axis == "CT":
@@ -737,7 +739,8 @@ class SampledPSD:
         ax.grid(True)
 
         fig = ax.figure
-        fig.tight_layout()
+        if created_ax or save_path:
+            fig.tight_layout()
         if save_path:
             fig.savefig(save_path, bbox_inches="tight")
             if created_ax:

@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 
 import numpy as np
+from ..plotting import plot_response_and_samples, plot_tap_series, plot_time_response
+from ..utilities.link import plot_sampled_ir_values
 
 
 def write_plot_manifest(
@@ -518,7 +520,7 @@ def plot_path_pulse_overview(
         ir = np.asarray(path.pulse.ir, dtype=float)
         main = int(np.argmax(np.abs(ir)))
         x_ui = np.asarray(path.pulse.cfg.times_ui, dtype=float) - float(path.pulse.cfg.times_ui[main])
-        ax.plot(x_ui, ir, label=ReportFigureTools.path_label(index, path))
+        plot_time_response(x_ui, ir, ax=ax, label=ReportFigureTools.path_label(index, path))
     ax.set_xlabel("Time (UI, path main cursor = 0)")
     ax.set_ylabel("Pulse response (V)")
     if xlim_ui is not None:
@@ -549,7 +551,7 @@ def plot_path_sbr_overview(
             sbr /= main
         peak = int(np.argmax(np.abs(sbr)))
         x_ui = np.asarray(path.pulse.cfg.times_ui, dtype=float) - float(path.pulse.cfg.times_ui[peak])
-        ax.plot(x_ui, sbr, label=ReportFigureTools.path_label(index, path))
+        plot_time_response(x_ui, sbr, ax=ax, label=ReportFigureTools.path_label(index, path))
     ax.set_xlabel("Time (UI, path main cursor = 0)")
     ax.set_ylabel("SBR / main")
     if xlim_ui is not None:
@@ -640,50 +642,38 @@ def plot_ct_pulse_and_samples(
     filename: str = "h_dsamp.png",
     subtitle: str = "",
     shade_phase_interval: bool = False,
+    ax: Any = None,
+    figsize: Optional[tuple[float, float]] = None,
+    xlim_ui: Optional[tuple[float, float]] = (-5.0, 20.0),
 ) -> tuple[Any, str]:
     """Render a continuous pulse and its selected UI-spaced samples."""
-    pulse_ir = np.asarray(pulse_ir, dtype=float)
-    samples = np.asarray(samples, dtype=float)
     per_ui = int(cfg.link.per_ui)
-    pulse_index = np.arange(len(pulse_ir), dtype=float)
-    sample_index = np.arange(len(samples), dtype=float) * per_ui + float(selected_pos)
-    x_pulse = (pulse_index - float(selected_ts)) / per_ui
-    x_samples = (sample_index - float(selected_ts)) / per_ui
 
-    fig, ax, output = ReportFigureTools.subplots_in(root, filename)
-    ax.plot(x_pulse, pulse_ir, color="0.35", linewidth=1.0, label="pulse.ir (CT)")
-    ax.stem(
-        x_samples,
-        samples,
-        linefmt="C0-",
-        markerfmt="C0o",
-        basefmt=" ",
-        label="h_dsamp (DT)",
-    )
-    if shade_phase_interval:
-        phase_offsets = (np.arange(per_ui, dtype=float) - float(selected_pos)) / per_ui
-        ax.axvspan(
-            float(np.min(phase_offsets)),
-            float(np.max(phase_offsets)),
-            color="tab:orange",
-            alpha=0.12,
-            label="candidate pos main-cursor interval",
-        )
-    ax.axvline(
-        0.0,
-        color="tab:green",
-        linestyle="--",
-        linewidth=1.0,
-        label=f"selected pos={selected_pos}",
+    if ax is None:
+        fig, ax, output = ReportFigureTools.subplots_in(root, filename, figsize=figsize)
+        finish = True
+    else:
+        if root:
+            raise ValueError('When supplying ax, save or show the figure in the caller; root must be empty.')
+        if figsize is not None:
+            raise ValueError('When supplying ax, set figsize on the caller-owned figure.')
+        fig, output, finish = ax.figure, '', False
+    plot_response_and_samples(
+        pulse_ir, int(selected_pos), per_ui, samples=samples,
+        reference_index=int(selected_ts), ax=ax, response_label="pulse.ir (CT)",
+        samples_label="h_dsamp (DT)", shade_phase_interval=shade_phase_interval,
+        cursor_label=f"selected pos={selected_pos}",
     )
     ax.set_xlabel("Time (UI, selected ts = 0)")
     ax.set_ylabel("Amplitude (V)")
-    ax.set_xlim(-5.0, 20.0)
+    if xlim_ui is not None:
+        ax.set_xlim(*xlim_ui)
     ax.grid(True)
     ax.legend()
     ReportFigureTools.title(ax, "CT Pulse and Selected DT Response", subtitle)
     ReportFigureTools.annotate_config(ax, cfg)
-    ReportFigureTools.finish(fig, output)
+    if finish:
+        ReportFigureTools.finish(fig, output)
     return ax, output
 
 
@@ -697,13 +687,21 @@ def plot_discrete_sequence(
     ylabel: str,
     reference_index: Optional[int] = None,
     xlim_ui: Optional[tuple[float, float]] = (-5.0, 20.0),
+    ax: Any = None,
+    figsize: Optional[tuple[float, float]] = None,
 ) -> tuple[Any, str]:
     """Render a UI-spaced sequence with its selected cursor at zero."""
     values = np.asarray(values, dtype=float)
     reference = int(np.argmax(np.abs(values))) if reference_index is None else int(reference_index)
     x = np.arange(len(values), dtype=float) - float(reference)
-    fig, ax, output = ReportFigureTools.subplots_in(root, filename)
-    ax.stem(x, values, basefmt=" ")
+    if ax is None:
+        fig, ax, output = ReportFigureTools.subplots_in(root, filename, figsize=figsize)
+        finish = True
+    else:
+        if root or figsize is not None:
+            raise ValueError('When supplying ax, root must be empty and figsize belongs to the caller.')
+        fig, output, finish = ax.figure, '', False
+    plot_sampled_ir_values(ax, values, x=x, style='stem')
     ax.axvline(0.0, color="tab:green", linestyle="--", linewidth=0.8)
     ax.set_xlabel("Discrete time (UI, selected victim cursor = 0)")
     ax.set_ylabel(ylabel)
@@ -712,7 +710,8 @@ def plot_discrete_sequence(
     ax.grid(True)
     ReportFigureTools.title(ax, title)
     ReportFigureTools.annotate_config(ax, cfg)
-    ReportFigureTools.finish(fig, output)
+    if finish:
+        ReportFigureTools.finish(fig, output)
     return ax, output
 
 
@@ -723,24 +722,20 @@ def plot_equalizer_coefficients(
     *,
     title: str,
     subtitle: str = "",
+    ax: Any = None,
+    figsize: Optional[tuple[float, float]] = None,
 ) -> tuple[Any, str]:
     """Render one or more equalizer tap families on a shared coefficient axis."""
-    fig, ax, output = ReportFigureTools.subplots_in(
-        root,
-        "equalizer_coefficients.png",
-        figsize=(9, 4),
-    )
-    styles = (("C0-", "C0o"), ("C1-", "C1s"), ("C2-", "C2^"))
-    for series_index, (label, tap_index, values) in enumerate(series):
-        linefmt, markerfmt = styles[series_index % len(styles)]
-        ax.stem(
-            np.asarray(tap_index),
-            np.asarray(values, dtype=float),
-            linefmt=linefmt,
-            markerfmt=markerfmt,
-            basefmt=" ",
-            label=label,
+    if ax is None:
+        fig, ax, output = ReportFigureTools.subplots_in(
+            root, "equalizer_coefficients.png", figsize=figsize or (9, 4),
         )
+        finish = True
+    else:
+        if root or figsize is not None:
+            raise ValueError('When supplying ax, root must be empty and figsize belongs to the caller.')
+        fig, output, finish = ax.figure, '', False
+    plot_tap_series(series, ax=ax)
     ax.axvline(0.0, color="tab:green", linestyle="--", linewidth=0.8, label="main cursor")
     ax.set_xlabel("Tap index relative to main cursor")
     ax.set_ylabel("Coefficient")
@@ -748,7 +743,8 @@ def plot_equalizer_coefficients(
     ax.legend()
     ReportFigureTools.title(ax, title, subtitle)
     ReportFigureTools.annotate_config(ax, cfg)
-    ReportFigureTools.finish(fig, output)
+    if finish:
+        ReportFigureTools.finish(fig, output)
     return ax, output
 
 

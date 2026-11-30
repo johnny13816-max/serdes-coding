@@ -43,7 +43,7 @@ def _rows():
 
 def _config():
     cfg = excel_to_config_178A(
-        str(ROOT / "cases/case_260915_ci_small/178A/config.xlsx"),
+        str(ROOT / "cases/sicopr_akinwale_vendorx_22db/178A/config.xlsx"),
         run_mode="search_final",
     )
     return replace(cfg, srch=_search_config())
@@ -55,7 +55,7 @@ def _search_config():
 
 def test_project_search_orchestration_is_owned_by_search_config():
     search = excel_to_config_178A(
-        str(ROOT / "cases/case_260915_ci_small/178A/config.xlsx"),
+        str(ROOT / "cases/sicopr_akinwale_vendorx_22db/178A/config.xlsx"),
         run_mode="search_sweep",
     ).srch
     assert search.group_size == 100

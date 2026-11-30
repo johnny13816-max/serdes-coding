@@ -39,6 +39,7 @@ def _read_project_channels(
     excel_path: Path,
     *,
     channel_config_type: Callable[..., Any],
+    allow_individual_port_order: bool = False,
 ) -> Any:
     """Parse project channel rows into the version-owned channel config type."""
     import pandas as pd
@@ -62,19 +63,22 @@ def _read_project_channels(
     next_paths: list[str] = []
     fext_paths: list[str] = []
     common_port_order: Optional[tuple[int, int, int, int]] = None
+    source_rows: list[tuple[str, str, tuple[int, int, int, int]]] = []
 
     for row in rows:
         kind = str(row["Kind"]).strip().lower()
         path_str = _resolve_channel_path(excel_path, str(row["S4P Path"]).strip())
-        port_order = _parse_port_order(row["Port Order"])
+        port_order = _parse_port_order(row["Port Order"], require_integral=allow_individual_port_order)
 
         if common_port_order is None:
             common_port_order = port_order
-        elif port_order != common_port_order:
+        elif port_order != common_port_order and not allow_individual_port_order:
             raise ValueError(
                 "COMChannelConfig currently supports one common port_order "
                 "across all enabled channel rows."
             )
+
+        source_rows.append((kind, path_str, port_order))
 
         if kind == "victim":
             victim_paths.append(path_str)
@@ -105,6 +109,7 @@ def _read_project_channels(
     sparam_frequency_limit_Hz = (
         None if _is_blank(limit_GHz) else float(limit_GHz) * 1e9
     )
+    extra = {"source_rows": tuple(source_rows)} if allow_individual_port_order else {}
     return channel_config_type(
         R0=required_positive("R_0"),
         R_d_tx=required_positive("R_d_tx"),
@@ -115,6 +120,7 @@ def _read_project_channels(
         port_order=common_port_order,
         missing_dc_policy=missing_dc_policy,
         sparam_frequency_limit_Hz=sparam_frequency_limit_Hz,
+        **extra,
     )
 
 
@@ -243,10 +249,13 @@ def _coerce_bool(value: object) -> bool:
     raise ValueError(f"Cannot parse boolean value: {value!r}")
 
 
-def _parse_port_order(value: object) -> tuple[int, int, int, int]:
-    arr = _sequence_setting({"port_order": value}, "port_order").astype(int)
+def _parse_port_order(value: object, *, require_integral: bool = False) -> tuple[int, int, int, int]:
+    arr = _sequence_setting({"port_order": value}, "port_order")
     if len(arr) != 4:
         raise ValueError("Port Order must contain exactly four integers.")
+    if require_integral and (not np.all(np.isfinite(arr)) or np.any(arr != np.floor(arr))):
+        raise ValueError("Port Order must contain exactly four integers.")
+    arr = arr.astype(int)
     return tuple(int(x) for x in arr)
 
 

@@ -10,7 +10,29 @@ from serdes_coding.search import com_search_178A as search_178a
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIG = ROOT / "cases" / "case_260915_ci_small" / "178A" / "config.xlsx"
+CONFIG = None
+
+
+@pytest.fixture(scope="module", autouse=True)
+def search_workbook(tmp_path_factory):
+    """Build a small four-candidate case without relying on retired cases."""
+    from serdes_coding.io.com_excel_common import _resolve_channel_path
+    from serdes_coding.io.conversion.adhoc_to_project import _read_project_schema
+    from serdes_coding.io.conversion.existing_project import _write_values
+
+    source = ROOT / "cases" / "sicopr_akinwale_vendorx_22db" / "178A" / "config.xlsx"
+    project_fields = _read_project_schema(source)
+    lookup = {field.identity: field for field in project_fields}
+    for field in project_fields:
+        if field.sheet == 'channels' and field.parameter.endswith('.S4P Path') and field.value:
+            field.value = _resolve_channel_path(source, str(field.value))
+    for name, values in {'c_m2': '0,0.02', 'c_m1': '-0.2,-0.1',
+                         'c_1': '0', 'g_1': '-10', 'g_2': '-4'}.items():
+        lookup['search_config', name].value = values
+        lookup['search_config', name + '.enabled'].value = True
+    global CONFIG
+    CONFIG = tmp_path_factory.mktemp('search_config') / 'config.xlsx'
+    _write_values(source, CONFIG, project_fields)
 
 
 def _configs():

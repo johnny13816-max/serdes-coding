@@ -1,5 +1,8 @@
 # 178A configuration tree
 
+> 178A runtime 已移除 `cfg.pmf` 舊入口。舊 workbook 不保證符合現行 schema；
+> GUI 的完整使用者手動操作仍待驗證。
+
 Ad Hoc source interpretation, conditional requiredness, and GUI review follow
 [the mapping contract](../../architecture/adhoc_mapping_contract.md) and its
 [field table](../../architecture/adhoc_mapping_fields.md). Source-derived values
@@ -34,6 +37,35 @@ algorithm, numerical, search, and execution values before a `COMConfig` is
 constructed.  They are not one runtime `execution` object. Search ranges stay
 in `search_config`.
 
+178A GUI 依 runtime ownership 顯示 `cfg.alg`、`cfg.num`、`cfg.srch`、`cfg.exe`；
+channel 輸入標示為 `cfg.src.channel`，Ad Hoc mapping 顯示可確認的 runtime
+path。相同欄位可在來源稽核及 runtime view 中查看，仍是同一份 draft 資料。
+`execution_profile` 是 adapter preset，不顯示為 runtime 分支。Effective settings
+由 adapter 分別解析三種模式，分列共用值、模式差異及 profile 的 raw/effective
+覆蓋；single-run 的 scalar search axes 與 search 範圍不視為同一值。
+既有 workbook sheet／欄位與 runtime constructor 不因介面分組改名。
+
+### Runtime 使用位置速查
+
+以下是設定從 adapter 進入 production 的入口；細分支的 owner 與驗證範圍以
+`branch_behavior_registry.md` 為準，未走到的 stage 不會使用其相關設定。
+
+| Runtime 設定 | 主要使用位置／條件 |
+| --- | --- |
+| `alg.path_grid_mode`、`num.fine_grid_df`／thresholds | `COM.build_all_paths()` 與 path-stage adaptive grid；threshold 僅 adaptive 有效。 |
+| `alg.missing_dc_policy`、`out_of_measured`、`ctle_pulse_realization` | path-stage 的 channel／CTLE 建立。 |
+| `alg.floating_mode`、`srch.pos_sweep_method`／stride | `COM.calculate_MMSE_DTE()` 注入 floating 策略；`COM._run_once()` 決定 phase 搜尋。 |
+| `num.eq_ch_imp_len`／`num_trunc_ui` | Pre-DTE PSD 與 MLSD noise 的 impairment record；僅 truncated 使用長度。 |
+| PMF grid、`pmf_keep_mass`、`response_tap_threshold`、`pmf_convolution_method` 與 PMF projection／discretization | ADC-input／final PMF resolver 注入對應計算；keep mass 的適用邊界見 NUM-006。 |
+| final ADC convention／projection | `COM._build_final_adc_quantization()`；執行 DFE／MLSD 結果時計算。 |
+| MLSD added-noise、quantization、sequence 與 stopping | MLSD noise／added-noise／DER 計算；只有啟用並執行 MLSD 時有作用。 |
+| `srch` candidates、group／top-k／retention／error handling | outer search dispatcher、`create_search_plan()`、`run_partial_group()`、`finalize_search()`；single-run 固定為單一候選。 |
+| `exe.target` | `COM._run_once()` 控制在 MSE、DFE 或 MLSD 階段結束。 |
+
+預覽分別提示各模式的 phase stride、MLSD enable／`N_b`；儲存不推斷執行模式，
+GUI single-run 啟動時只檢查 single-run 條件。這些檢查不執行模型，也不取代
+數值驗證。Project 整數輸入不允許以小數靜默截斷。
+
 ## Runtime dataclass tree
 
 Every 178A-owned config dataclass defines a semantic `to_string()`/`print()`
@@ -57,7 +89,6 @@ COMConfig
 │       ├── next: tuple[ChannelBinding, ...]
 │       └── fext: tuple[ChannelBinding, ...]
 │           └── each binding: path / representation / port_order
-├── pmf: COMPMFConfig
 ├── alg: COMAlgorithmPolicyConfig
 │   └── missing_dc_policy                    ALG-001
 ├── num: COMNumericalControlConfig
@@ -71,8 +102,14 @@ COMConfig
 └── mlsd: COMMLSDConfig
 ```
 
+178A project channel rows each supply their own zero-based `port_order` to the
+corresponding runtime binding; enabled victim, FEXT, and NEXT rows need not
+share an order. The adapter currently chooses `representation="auto"`. The
+GUI accepts S2P/S4P; the existing workbook column remains named `S4P Path`,
+which is a schema naming limitation, not a format restriction in 178A.
+
 ALG/NUM/SRCH/EXE/SRC runtime boundaries are implemented. `COMRunConfig` and
-`COMRunProfiles` are adapter-only workbook compatibility objects and never
+`COMRunProfiles` are adapter-only per-mode resolution objects and never
 enter `COMConfig` or Stage 1--7. Profile resolution metadata is not a runtime
 config field; `to_export_dict()` emits the adapter's private resolution record
 separately from `config` and `derived`.
@@ -114,9 +151,10 @@ status; profile/source history stays in adapter/report metadata.
 
 `COMSearchConfig` is the only SRCH dataclass. At the Project Config/job
 boundary, candidate fields may be scalar or non-empty one-dimensional vectors.
-The outer runner normalizes axes and expands their Cartesian product. A product
-of one uses the single-run path; a larger product uses sweep/ranking/final
-orchestration. Every `COM` instance still receives one resolved scalar
+The outer `run_configured()` dispatcher normalizes axes and expands their Cartesian
+product. A product of one uses its single-run path with that candidate; a larger
+product uses sweep/ranking/final orchestration. The explicit GUI/manual single-run
+entry instead uses fixed filter values regardless of search axes. Every `COM` instance receives one resolved scalar
 candidate. Only the Sampling-search control block in `_run_once()` reads its
 sampling-phase search controls.
 
@@ -184,7 +222,7 @@ own approved migration slice completes. The canonical target is `cfg.alg` for
 ALG controls and `cfg.num` for NUM controls; the exact field-by-field slice is
 listed in [the migration contract](../../planning/comconfig_domain_migration.md#field-migration-inventory).
 
-| Field（舊欄位保留讀取相容） | Runtime owner | Default |
+| Field | Runtime owner | Default |
 |---|---|---:|
 | `adc_input_pmf_grid.rule` | `COMConfig.num.adc_input_pmf_grid` | `relative_As_with_cap` |
 | `adc_input_pmf_grid.dy_rel_As` | same | 0.001 |
@@ -194,14 +232,12 @@ listed in [the migration contract](../../planning/comconfig_domain_migration.md#
 | `final_pmf_grid.dy_rel_As` | same | 0.001 |
 | `final_pmf_grid.dy_abs_max` | same | 1e-5 V |
 | `final_pmf_grid.dy_override` | same | blank / `None` |
-| `tap_rel_As` | `COMPMFConfig` | 0.001 |
 | `missing_dc_policy` | `COMConfig.alg` | runtime constructor `error`；project workbook `skrf`；reference profile `mag_phase_trend_to_dc` |
 | `execution_profile` | `run_config.control`；adapter preset selector，不進入 `COMConfig` | `project_standard` |
-| `align_to_ref` | legacy compatibility alias；新模板不輸出 | absent |
 | `out_of_measured` | `COMConfig.alg` | `cosine_decay` |
 | `pre_dte_adc_clipping_convention` | `COMConfig.alg` | `full_jitter_half_tail` |
 | `final_com_vqc_convention` | `COMConfig.alg` | `selected_phase_adc_input` |
-| `ctle_pulse_realization` | `COMConfig.alg`（workbook 不單獨曝露） | `continuous_tf` |
+| `ctle_pulse_realization` | `COMConfig.alg`（GUI draft／workbook） | `continuous_tf` |
 | `eq_ch_imp_len` | `COMConfig.num`（workbook 獨立曝露） | `full` |
 | `num_trunc_ui` | `COMConfig.num`（僅 `truncated` 適用） | blank / `None` |
 | `path_grid_mode` | `COMConfig.alg`（Stage 1 path-grid method） | `fixed` |
@@ -210,7 +246,7 @@ listed in [the migration contract](../../planning/comconfig_domain_migration.md#
 | `relative_threshold` | `COMConfig.num`（adaptive 相對 amplitude 門檻） | `1e-3` |
 | `absolute_threshold` | `COMConfig.num`（adaptive 絕對 amplitude 門檻） | `None` |
 | `pmf_projection_method` | `COMConfig.alg`（workbook 獨立曝露） | `linear` |
-| `pdf_to_pmf_method` | `COMConfig.alg`（由 profile 或 Python 設定） | `bin_integral` |
+| `pdf_to_pmf_method` | `COMConfig.alg`（GUI draft／workbook／Python） | `bin_integral` |
 
 NUM-009：`None` 保留現有 `|tap| > dy`；非負數使用 `|tap| >= threshold`，
 其中 `0` 保留所有非零 tap。ADC／final PMF 各使用其 domain 的 dy；
@@ -232,20 +268,28 @@ pre-DTE and selected-phase ADC-input PMFs only; the final family covers final
 DFE component／combined PMFs and the Stage 7 added-noise PMF only. Stage 7's
 Gaussian-replacement flow consumes the resolved final grid directly; its
 `scaled_total_pdf` flow inherits the Stage 6 PMFs rather than performing a new
-regrid. The legacy shared `dy_rel_As`, `dy_abs_max`,
-`run_config.*.pmf_grid_quality`, and `run_config.*.pmf_dy_override` remain
-read-compatible but are not emitted by new templates.
+regrid. The shared `dy_rel_As` and `dy_abs_max` workbook fallback has been
+removed; both domain-specific grid families are required. The obsolete
+`pmf_grid_quality` and `pmf_dy_override` run-profile fields have been removed;
+use each grid family's `rule` and `dy_override` instead.
 
 All remaining PMF controls and `missing_dc_policy` are labeled `policy`. There is
 no `quantization_vqc_method` or `pre_dte_pmf_method` row in the 178A project
 template. Pre-DTE ADC-input clipping uses the fixed exact-PMF flow owned by
-`_build_psd_adc_qn()`; a legacy workbook row is accepted only when its value is
-`pmf_exact`.
+`_build_psd_adc_qn()`; the retired run-profile row is rejected.
 
 `run_config.control.execution_profile` 是新版 178A 模板的 facade selector；
 合法值為 `project_standard`、`sicopr_reference_v1`、`custom`。NUM-003 的
 `eq_ch_imp_len`／`num_trunc_ui` 保留為 workbook 獨立控制，不從 Ad Hoc 映射；
-其他未曝露的底層 method controls 由 profile 展開。
+其他已登錄 selector 可於 GUI draft／workbook 個別指定；reference profile 仍會
+覆蓋其 reference methods。若既有 workbook 沒有這些欄位，adapter 保留原有預設，
+GUI 建立暫存 draft rows，僅在使用者明確保存時寫回。此暴露不新增算法分支。
+
+GUI 補齊的欄位依 branch registry 分類：`ALG-006/007/008/012/013/014/015/016/002/003/004`
+屬 `algorithm_policy`；`NUM-007/008/009` 屬 `numerical_control`。範圍與實際 owner
+以 [branch registry](branch_behavior_registry.md) 為準。raw 值供 project／custom
+讀取，reference profile 的 effective 值和覆蓋紀錄仍由 adapter 解析；舊 workbook
+缺欄時保留 project defaults，並不改變先前結果。
 `project_standard` 使用專案預設，
 `custom` 讀取 workbook 明示的 advanced/legacy method；`sicopr_reference_v1` 由
 `com_excel_io_178A` 在建構 runtime config 前展開為 SiCoPR／MATLAB 4.17
@@ -253,16 +297,15 @@ template. Pre-DTE ADC-input clipping uses the fixed exact-PMF flow owned by
 固定 circular RX FFE、pre-DTE/final ADC reference 分支，
 `truncated` eq-channel impairment record（本案 4096 UI）、
 以及 `COMAlgorithmPolicyConfig` 中的離散 tap 最近格點、原子干擾卷積、逐路徑
-XT、Gaussian grid sampling（支撐範圍由 `NormalDist().inv_cdf(1-DER_0)`
-決定）、uniform 最近端點、ordinate interpolation、reference support 與
+XT、Gaussian grid sampling（支撐範圍固定為 ±8σ）、uniform 最近端點、
+ordinate interpolation、reference support 與
 relative-`As` final grid。`COMConfig` 不保留此 boolean；model 只讀上述
 具名值。Reference profile 在 adapter 固定 exact PMF、`keep_mass=1`，將
 ADC-input family 的 explicit `dy_override` 設為 `10e-6 V`，並將 final family
 設為 `relative_As`、final override 留空。Final COM／MLSD 因此仍在專案未正規化
 RX FFE 電壓座標使用 `dy_rel_As*As`，相當於 SiCoPR 主 tap 正規化後的 `dy`
 乘回主 tap gain。
-舊 workbook 的 `align_to_ref` 與仍受支援的個別欄位可讀；legacy boolean 為 `True` 時
-等價於 `sicopr_reference_v1`，為 `False` 且存在個別 method 時等價於 `custom`。
+舊 `align_to_ref` 不再支援；project config 必須明列 `execution_profile`。
 Reference profile 以 preset 覆蓋；adapter 的 export-only
 `adapter_resolution` 記錄 profile 與 raw/effective 值，不進入 `cfg.alg`。
 此模式只供 reference 比對，不宣稱為 178A 通用方法。

@@ -59,8 +59,10 @@
 | `docs/models/93A/README.md` | `index` | `live` | `self` | `indexed-set-or-lifecycle-change` | `maintain` |
 | `docs/models/README.md` | `index` | `live` | `self` | `indexed-set-or-lifecycle-change` | `maintain` |
 | `docs/operations/config_gui.md` | `operations` | `live` | `self` | `supported-execution-change` | `maintain` |
+| `docs/operations/company_agent_handoff.md` | `operations` | `live` | `self` | `supported-execution-change` | `maintain` |
 | `docs/operations/github_ssh_setup.md` | `operations` | `live` | `self` | `supported-execution-change` | `maintain` |
 | `docs/operations/manual_execution.md` | `operations` | `live` | `self` | `supported-execution-change` | `maintain` |
+| `docs/operations/plotting_guide.md` | `operations` | `live` | `self` | `supported-execution-change` | `maintain` |
 | `docs/operations/python36_utility.md` | `operations` | `live` | `self` | `supported-execution-change` | `maintain` |
 | `docs/operations/README.md` | `index` | `live` | `self` | `indexed-set-or-lifecycle-change` | `maintain` |
 | `docs/operations/search_execution.md` | `operations` | `live` | `self` | `supported-execution-change` | `maintain` |
@@ -72,8 +74,8 @@
 | `docs/planning/alg006_out_of_measured_transfer.md` | `working` | `paused-temporary` | `self` | `user-resume` | `resume-promote-or-retire` |
 | `docs/planning/alg011_rxffe_record_realization.md` | `working` | `historical-frozen` | `docs/models/178A/branch_behavior_registry.md` | `frozen` | `review-retention-in-convergence` |
 | `docs/planning/comconfig_domain_migration.md` | `working` | `historical-frozen` | `docs/architecture/configuration_architecture.md` | `frozen` | `review-retention-in-convergence` |
-| `docs/planning/company_platform_cp1_gap_map.md` | `working` | `historical-frozen` | `docs/planning/v1_0_rebaseline.md` | `frozen` | `review-retention-in-convergence` |
 | `docs/planning/company_platform_cp2_contract_draft.md` | `working` | `paused-temporary` | `self` | `user-resume` | `resume-promote-or-retire` |
+| `docs/planning/company_handoff_document_disposition.md` | `state` | `live` | `self` | `owned-state-change` | `maintain` |
 | `docs/planning/document_disposition_manifest.md` | `working` | `historical-frozen` | `docs/document_registry.md` | `frozen` | `retain-dated-evidence` |
 | `docs/planning/e003_pmf_grid_numerical_control.md` | `working` | `historical-frozen` | `docs/models/178A/branch_behavior_registry.md` | `frozen` | `review-retention-in-convergence` |
 | `docs/planning/future_ideas.md` | `state` | `live` | `self` | `owned-state-change` | `maintain` |

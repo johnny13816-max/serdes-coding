@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from math import isfinite
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Literal
@@ -18,7 +19,6 @@ from ..models.com_178a import (
     COMImpairmentConfig as COMImpairmentConfig_178A,
     COMMLSDConfig,
     COMNumericalControlConfig,
-    COMPMFConfig,
     COMPMFGridControl,
     COMPartialHostConfig,
     COMPkgConfig as COMPkgConfig_178A,
@@ -33,7 +33,6 @@ from .com_excel_common import (
     _fixed_bool,
     _fixed_float,
     _fixed_optional_float,
-    _fixed_optional_int,
     _fixed_sequence,
     _fixed_str,
     _first_setting,
@@ -50,6 +49,47 @@ from .com_excel_common import (
     _sequence_setting,
     _vector_setting,
 )
+
+SICOPR_ALIGNED_ALGORITHM = {
+    "missing_dc_policy": "mag_phase_trend_to_dc",
+    "out_of_measured": "zero_padding",
+    "pre_dte_adc_clipping_convention": "rj_only_full_tail_reference",
+    "final_com_vqc_convention": "sicopr_final_reconstruction",
+    "ctle_pulse_realization": "bilinear_iir",
+    "pmf_projection_method": "nearest",
+    "pdf_to_pmf_method": "pmf_sample",
+    "pmf_scaling_method": "interpolate_ordinates",
+    "final_adc_pmf_projection": "reference_support",
+    "added_noise_pdf": "scaled_total_pdf",
+    "mlsd_quantization_psd": "main_tap_white",
+    "sequence_termination": "matlab_relative_tail",
+}
+SICOPR_ALIGNED_NUMERICAL = {
+    "eq_ch_imp_len": "truncated", "num_trunc_ui": 4096,
+    "pmf_convolution_method": "linear", "mlsd_stop_method": "relative_tail",
+    "response_tap_threshold": None,
+    "adc_input_pmf_grid.rule": "relative_As_with_cap",
+    "adc_input_pmf_grid.dy_override": 10e-6,
+    "final_pmf_grid.rule": "relative_As", "final_pmf_grid.dy_override": None,
+}
+SICOPR_ALIGNED_PMF_KEEP_MASS = 1.0
+PROJECT_STANDARD_ADC_RULES = {
+    "single_run": "relative_As_with_cap",
+    "search_sweep": "relative_As",
+    "search_final": "relative_As_with_cap",
+}
+
+
+def aligned_project_field_value(sheet: str, parameter: str) -> tuple[bool, object]:
+    """Return the preset-owned value, leaving all other project inputs unchanged."""
+    if sheet == "fixed_config":
+        if parameter in SICOPR_ALIGNED_ALGORITHM:
+            return True, SICOPR_ALIGNED_ALGORITHM[parameter]
+        if parameter in SICOPR_ALIGNED_NUMERICAL:
+            return True, SICOPR_ALIGNED_NUMERICAL[parameter]
+    if sheet == "run_config" and parameter.endswith(".pmf_keep_mass"):
+        return True, SICOPR_ALIGNED_PMF_KEEP_MASS
+    return False, None
 
 
 def excel_to_config_178A(
@@ -94,6 +134,7 @@ def _project_excel_to_config_178A(
     channel_input = _read_project_channels(
         excel_path,
         channel_config_type=SimpleNamespace,
+        allow_individual_port_order=True,
     )
     channel = COMChannelConfig(
         R0=channel_input.R0,
@@ -101,42 +142,52 @@ def _project_excel_to_config_178A(
         R_d_rx=channel_input.R_d_rx,
         sparam_frequency_limit_Hz=channel_input.sparam_frequency_limit_Hz,
     )
-    def source_binding(path: str) -> COMSourceConfig.ChannelBinding:
+    def source_binding(path: str, port_order: tuple[int, int, int, int]) -> COMSourceConfig.ChannelBinding:
         return COMSourceConfig.ChannelBinding(
             path=path,
             representation="auto",
-            port_order=channel_input.port_order,
+            port_order=port_order,
         )
     source = COMSourceConfig(
         channel=COMSourceConfig.Channel(
-            victim=source_binding(channel_input.victim_s4p_path),
-            next=tuple(source_binding(path) for path in channel_input.next_s4p_paths),
-            fext=tuple(source_binding(path) for path in channel_input.fext_s4p_paths),
+            victim=next(source_binding(path, order) for kind, path, order in channel_input.source_rows if kind == "victim"),
+            next=tuple(source_binding(path, order) for kind, path, order in channel_input.source_rows if kind == "next"),
+            fext=tuple(source_binding(path, order) for kind, path, order in channel_input.source_rows if kind == "fext"),
         )
     )
     der_0 = _fixed_float(fixed, "DER_0")
-    execution = _read_project_execution_config(excel_path)
     execution_profile = _read_project_execution_profile(excel_path, fixed)
-    numerical_control, has_canonical_numerical_control = (
-        _read_project_numerical_control_178A(fixed)
-    )
+    aligned = execution_profile == "sicopr_reference_v1"
+    raw_profiles = _read_project_run_config_profiles(excel_path)
+    execution = _read_project_execution_config(excel_path, aligned=aligned)
+    effective_fixed = dict(fixed)
+    if aligned:
+        for name, value in SICOPR_ALIGNED_NUMERICAL.items():
+            if name in effective_fixed:
+                effective_fixed[name] = value
+    elif execution_profile == "project_standard":
+        # The rule is profile-owned in every mode; validate a valid effective
+        # rule instead of the inactive workbook value before expanding modes.
+        if "adc_input_pmf_grid.rule" in effective_fixed:
+            effective_fixed["adc_input_pmf_grid.rule"] = PROJECT_STANDARD_ADC_RULES["single_run"]
+    numerical_control = _read_project_numerical_control_178A(effective_fixed)
     methods, execution, numerical_control, applied_profile, profile_overrides = _resolve_project_profile_178A(
         fixed,
         execution,
         numerical_control,
-        has_canonical_numerical_control,
         der_0,
         execution_profile,
+        raw_profiles=raw_profiles,
     )
     selected_execution = getattr(execution, run_mode)
     link_cfg = LinkConfig(
         fb=_fixed_float(fixed, "fb"),
-        per_ui=int(_fixed_float(fixed, "per_ui")),
+        per_ui=_fixed_integer_178a(fixed, "per_ui"),
         target_df=_fixed_float(fixed, "target_df"),
     )
 
     cfg = COMConfig_178A(
-        L=int(_fixed_float(fixed, "L")),
+        L=_fixed_integer_178a(fixed, "L"),
         link=link_cfg,
         filter=COMFilterConfig_178A(
             c_m3=_fixed_float(fixed, "c_m3"),
@@ -144,7 +195,7 @@ def _project_excel_to_config_178A(
             c_m1=_fixed_float(fixed, "c_m1"),
             c_1=_fixed_float(fixed, "c_1"),
             c_0_min=_fixed_float(fixed, "c_0_min"),
-            num_pre=int(_fixed_float(fixed, "num_pre")),
+            num_pre=_fixed_integer_178a(fixed, "num_pre"),
             Tr=_fixed_optional_float(fixed, "Tr"),
             fr=_fixed_optional_float(fixed, "fr"),
             g_1=_fixed_float(fixed, "g_1"),
@@ -174,12 +225,12 @@ def _project_excel_to_config_178A(
             b_first_min=_fixed_float(fixed, "b_first_min"),
             b_rest_max=_fixed_float(fixed, "b_rest_max"),
             b_rest_min=_fixed_float(fixed, "b_rest_min"),
-            d_w=int(_fixed_float(fixed, "d_w")),
-            N_fix=int(_fixed_float(fixed, "N_fix")),
-            N_wg=int(_fixed_float(fixed, "N_wg")),
-            N_wf=int(_fixed_float(fixed, "N_wf")),
-            N_max=int(_fixed_float(fixed, "N_max")),
-            N_b=int(_fixed_float(fixed, "N_b")),
+            d_w=_fixed_integer_178a(fixed, "d_w"),
+            N_fix=_fixed_integer_178a(fixed, "N_fix"),
+            N_wg=_fixed_integer_178a(fixed, "N_wg"),
+            N_wf=_fixed_integer_178a(fixed, "N_wf"),
+            N_max=_fixed_integer_178a(fixed, "N_max"),
+            N_b=_fixed_integer_178a(fixed, "N_b"),
         ),
         imp=COMImpairmentConfig_178A(
             R_LM=_fixed_float(fixed, "R_LM"),
@@ -187,22 +238,13 @@ def _project_excel_to_config_178A(
             sigma_RJ=_fixed_float(fixed, "sigma_RJ"),
             A_DD=_fixed_float(fixed, "A_DD"),
             eta_0=_fixed_float(fixed, "eta_0"),
-            N_qb=int(_fixed_float(fixed, "N_qb")),
+            N_qb=_fixed_integer_178a(fixed, "N_qb"),
             P_qc=_fixed_float(fixed, "P_qc"),
         ),
         DER_0=der_0,
-        pmf=COMPMFConfig(
-            dy_rel_As=float(
-                fixed.get("dy_rel_As", numerical_control.adc_input_pmf_grid.dy_rel_As)
-            ),
-            dy_abs_max=float(
-                fixed.get("dy_abs_max", numerical_control.adc_input_pmf_grid.dy_abs_max)
-            ),
-            tap_rel_As=_fixed_float(fixed, "tap_rel_As"),
-        ),
         mlsd=COMMLSDConfig(
             enable=_coerce_bool(fixed.get("mlsd_enable", False)),
-            trunc_len=_fixed_optional_int(fixed, "mlsd_trunc_len") or 0,
+            trunc_len=_fixed_integer_178a(fixed, "mlsd_trunc_len", optional=True) or 0,
             delta_com_an=_fixed_optional_float(fixed, "delta_com_an"),
             minimum_com_limit=_fixed_optional_float(fixed, "minimum_com_limit"),
         ),
@@ -220,7 +262,6 @@ def _project_excel_to_config_178A(
                 selected_execution.final_pmf_grid
                 or numerical_control.final_pmf_grid
             ),
-            pmf_grid_quality=selected_execution.pmf_grid_quality,
             pmf_keep_mass=selected_execution.pmf_keep_mass,
         ),
         srch=_project_excel_to_search_config_178A(
@@ -248,9 +289,9 @@ def _resolve_project_profile_178A(
     fixed: dict[str, object],
     execution: COMRunProfiles,
     numerical_control: COMNumericalControlConfig,
-    has_canonical_numerical_control: bool,
     der_0: float,
     execution_profile: str,
+    *, raw_profiles: dict | None = None,
 ) -> tuple[
     COMAlgorithmPolicyConfig,
     COMRunProfiles,
@@ -260,8 +301,10 @@ def _resolve_project_profile_178A(
 ]:
     """Expand a named workbook execution profile into typed runtime settings."""
     configured_eq_ch_imp_len = str(fixed.get("eq_ch_imp_len", "full")).strip()
-    configured_num_trunc_ui = _fixed_optional_int(fixed, "num_trunc_ui")
-    general_methods = COMAlgorithmPolicyConfig(
+    configured_num_trunc_ui = (fixed.get("num_trunc_ui")
+                               if execution_profile == "sicopr_reference_v1"
+                               else _fixed_integer_178a(fixed, "num_trunc_ui", optional=True))
+    raw_methods = dict(
         path_grid_mode=str(fixed.get("path_grid_mode", "fixed")).strip(),
         missing_dc_policy=str(fixed.get("missing_dc_policy", "error")).strip().lower(),
         out_of_measured=str(fixed.get("out_of_measured", "cosine_decay")).strip(),
@@ -271,27 +314,38 @@ def _resolve_project_profile_178A(
         final_com_vqc_convention=str(
             fixed.get("final_com_vqc_convention", "selected_phase_adc_input")
         ).strip(),
-        # This branch is intentionally not exposed as an individual workbook
-        # row. The general project profile uses the continuous Eq. 178A-14
-        # realization; the reference execution profile expands it to the
-        # validated reference realization.
-        ctle_pulse_realization="continuous_tf",
+        ctle_pulse_realization=str(fixed.get("ctle_pulse_realization", "continuous_tf")).strip(),
+        pmf_projection_method=str(fixed.get("pmf_projection_method", "linear")).strip(),
+        pdf_to_pmf_method=str(fixed.get("pdf_to_pmf_method", "bin_integral")).strip(),
+        pmf_scaling_method=str(fixed.get("pmf_scaling_method", "mass_deposit")).strip(),
+        final_adc_pmf_projection=str(fixed.get("final_adc_pmf_projection", "annex_d3")).strip(),
+        added_noise_pdf=str(fixed.get("added_noise_pdf", "gaussian_addition")).strip(),
+        mlsd_quantization_psd=str(fixed.get("mlsd_quantization_psd", "pre_dte_filtered")).strip(),
+        sequence_termination=str(fixed.get("sequence_termination", "fixed_length_sum")).strip(),
     )
+    general_methods = COMAlgorithmPolicyConfig(**(
+        {**raw_methods, **SICOPR_ALIGNED_ALGORITHM}
+        if execution_profile == "sicopr_reference_v1" else raw_methods
+    ))
     effective_numerical = replace(
         numerical_control,
-        eq_ch_imp_len=configured_eq_ch_imp_len,
-        num_trunc_ui=configured_num_trunc_ui,
+        eq_ch_imp_len=(SICOPR_ALIGNED_NUMERICAL["eq_ch_imp_len"]
+                       if execution_profile == "sicopr_reference_v1" else configured_eq_ch_imp_len),
+        num_trunc_ui=(SICOPR_ALIGNED_NUMERICAL["num_trunc_ui"]
+                      if execution_profile == "sicopr_reference_v1" else configured_num_trunc_ui),
     )
     if execution_profile == "project_standard":
-        if not has_canonical_numerical_control:
-            return general_methods, execution, effective_numerical, execution_profile, {}
         accurate_adc = replace(
             numerical_control.adc_input_pmf_grid,
-            rule="relative_As_with_cap",
+            rule=PROJECT_STANDARD_ADC_RULES["single_run"],
         )
         fast_adc = replace(
             numerical_control.adc_input_pmf_grid,
-            rule="relative_As",
+            rule=PROJECT_STANDARD_ADC_RULES["search_sweep"],
+        )
+        final_adc = replace(
+            numerical_control.adc_input_pmf_grid,
+            rule=PROJECT_STANDARD_ADC_RULES["search_final"],
         )
         effective_execution = replace(
             execution,
@@ -307,14 +361,21 @@ def _resolve_project_profile_178A(
             ),
             search_final=replace(
                 execution.search_final,
-                adc_input_pmf_grid=accurate_adc,
+                adc_input_pmf_grid=final_adc,
                 final_pmf_grid=numerical_control.final_pmf_grid,
             ),
         )
-        return general_methods, effective_execution, effective_numerical, execution_profile, {}
+        raw_rule = fixed.get("adc_input_pmf_grid.rule")
+        overrides = {
+            f"run_profile.{mode}.num.adc_input_pmf_grid.rule": {
+                "raw": None if _is_blank(raw_rule) else raw_rule,
+                "effective": rule,
+                "overridden_by_profile": execution_profile,
+            }
+            for mode, rule in PROJECT_STANDARD_ADC_RULES.items()
+        }
+        return general_methods, effective_execution, effective_numerical, execution_profile, overrides
     if execution_profile == "custom":
-        if not has_canonical_numerical_control:
-            return general_methods, execution, effective_numerical, execution_profile, {}
         effective_execution = replace(
             execution,
             single_run=replace(
@@ -337,66 +398,47 @@ def _resolve_project_profile_178A(
     if execution_profile != "sicopr_reference_v1":
         raise ValueError(f"Unsupported 178A execution_profile: {execution_profile!r}.")
 
-    if "eq_ch_imp_len" in fixed and configured_eq_ch_imp_len != "truncated":
-        raise ValueError(
-            "sicopr_reference_v1 requires fixed_config.eq_ch_imp_len='truncated'."
-        )
-    if configured_num_trunc_ui is not None and configured_num_trunc_ui != 4096:
-        raise ValueError(
-            "sicopr_reference_v1 requires fixed_config.num_trunc_ui=4096."
-        )
-
     profile_name = execution_profile
 
     def override_record(raw: object, effective: object) -> dict[str, object]:
         return {
-            "raw": raw,
+            "raw": None if _is_blank(raw) else raw,
             "effective": effective,
             "overridden_by_profile": profile_name,
         }
 
     methods = COMAlgorithmPolicyConfig(
         path_grid_mode=str(fixed.get("path_grid_mode", "fixed")).strip(),
-        missing_dc_policy="mag_phase_trend_to_dc",
-        out_of_measured="zero_padding",
-        pre_dte_adc_clipping_convention="rj_only_full_tail_reference",
-        final_com_vqc_convention="sicopr_final_reconstruction",
-        ctle_pulse_realization="bilinear_iir",
-        pmf_projection_method="nearest",
-        xtalk_pmf_accumulation="pathwise_convolution",
-        pdf_to_pmf_method="pmf_sample",
-        pmf_scaling_method="interpolate_ordinates",
-        final_adc_pmf_projection="reference_support",
-        added_noise_pdf="scaled_total_pdf",
-        mlsd_quantization_psd="main_tap_white",
-        sequence_termination="matlab_relative_tail",
+        **SICOPR_ALIGNED_ALGORITHM,
     )
     overrides: dict[str, object] = {
         f"alg.{field_name}": override_record(
-            getattr(general_methods, field_name), value
+            raw_methods[field_name], value
         )
         for field_name, value in vars(methods).items()
-        if value != getattr(general_methods, field_name)
+        if field_name in raw_methods and value != raw_methods[field_name]
     }
     overrides["num.pmf_convolution_method"] = override_record(
-        numerical_control.pmf_convolution_method, "linear"
+        fixed.get("pmf_convolution_method", numerical_control.pmf_convolution_method), SICOPR_ALIGNED_NUMERICAL["pmf_convolution_method"]
     )
     overrides["num.mlsd_stop_method"] = override_record(
-        numerical_control.mlsd_stop_method, "relative_tail"
+        fixed.get("mlsd_stop_method", numerical_control.mlsd_stop_method), SICOPR_ALIGNED_NUMERICAL["mlsd_stop_method"]
     )
     overrides["num.response_tap_threshold"] = override_record(
-        numerical_control.response_tap_threshold, None
+        fixed.get("response_tap_threshold", numerical_control.response_tap_threshold), SICOPR_ALIGNED_NUMERICAL["response_tap_threshold"]
     )
+    overrides["num.eq_ch_imp_len"] = override_record(configured_eq_ch_imp_len, SICOPR_ALIGNED_NUMERICAL["eq_ch_imp_len"])
+    overrides["num.num_trunc_ui"] = override_record(configured_num_trunc_ui, SICOPR_ALIGNED_NUMERICAL["num_trunc_ui"])
 
     reference_adc_grid = replace(
         numerical_control.adc_input_pmf_grid,
-        rule="relative_As_with_cap",
-        dy_override=10e-6,
+        rule=SICOPR_ALIGNED_NUMERICAL["adc_input_pmf_grid.rule"],
+        dy_override=SICOPR_ALIGNED_NUMERICAL["adc_input_pmf_grid.dy_override"],
     )
     reference_final_grid = replace(
         numerical_control.final_pmf_grid,
-        rule="relative_As",
-        dy_override=None,
+        rule=SICOPR_ALIGNED_NUMERICAL["final_pmf_grid.rule"],
+        dy_override=SICOPR_ALIGNED_NUMERICAL["final_pmf_grid.dy_override"],
     )
     for family_name, raw_grid, effective_grid in (
         (
@@ -411,7 +453,7 @@ def _resolve_project_profile_178A(
         ),
     ):
         for field_name in ("rule", "dy_rel_As", "dy_abs_max", "dy_override"):
-            raw = getattr(raw_grid, field_name)
+            raw = fixed.get(f"{family_name}.{field_name}", getattr(raw_grid, field_name))
             value = getattr(effective_grid, field_name)
             overrides[
                 f"num.{family_name}.{field_name}"
@@ -420,16 +462,14 @@ def _resolve_project_profile_178A(
     def aligned_run(name: str, run_cfg: COMRunConfig) -> COMRunConfig:
         effective = replace(
             run_cfg,
-            pmf_grid_quality="fine",
-            pmf_keep_mass=1.0,
-            pmf_dy_override=None,
+            pmf_keep_mass=SICOPR_ALIGNED_PMF_KEEP_MASS,
             adc_input_pmf_grid=reference_adc_grid,
             final_pmf_grid=reference_final_grid,
         )
         for field_name in (
-            "pmf_grid_quality", "pmf_keep_mass", "pmf_dy_override"
+            "pmf_keep_mass",
         ):
-            raw = getattr(run_cfg, field_name)
+            raw = (raw_profiles or {}).get(name, {}).get(field_name, getattr(run_cfg, field_name))
             value = getattr(effective, field_name)
             overrides[f"run_profile.{name}.num.{field_name}"] = override_record(raw, value)
         return effective
@@ -445,11 +485,11 @@ def _resolve_project_profile_178A(
         effective_execution,
         replace(
             effective_numerical,
-            eq_ch_imp_len="truncated",
-            num_trunc_ui=4096,
-            pmf_convolution_method="linear",
-            mlsd_stop_method="relative_tail",
-            response_tap_threshold=None,
+            eq_ch_imp_len=SICOPR_ALIGNED_NUMERICAL["eq_ch_imp_len"],
+            num_trunc_ui=SICOPR_ALIGNED_NUMERICAL["num_trunc_ui"],
+            pmf_convolution_method=SICOPR_ALIGNED_NUMERICAL["pmf_convolution_method"],
+            mlsd_stop_method=SICOPR_ALIGNED_NUMERICAL["mlsd_stop_method"],
+            response_tap_threshold=SICOPR_ALIGNED_NUMERICAL["response_tap_threshold"],
             adc_input_pmf_grid=reference_adc_grid,
             final_pmf_grid=reference_final_grid,
         ),
@@ -460,12 +500,14 @@ def _resolve_project_profile_178A(
 
 def _read_project_numerical_control_178A(
     fixed: dict[str, object],
-) -> tuple[COMNumericalControlConfig, bool]:
-    """Read the canonical two-domain PMF grid family or legacy shared values."""
+) -> COMNumericalControlConfig:
+    """Read the required ADC-input and final-domain PMF grid controls."""
     relative = fixed.get("relative_threshold", 1e-3)
     absolute = fixed.get("absolute_threshold")
     grid_controls = {
         "response_tap_threshold": _fixed_optional_float(fixed, "response_tap_threshold"),
+        "pmf_convolution_method": str(fixed.get("pmf_convolution_method", "fft")).strip(),
+        "mlsd_stop_method": str(fixed.get("mlsd_stop_method", "fixed_length")).strip(),
         "fine_grid_df": float(fixed.get("fine_grid_df", 1e6)),
         "relative_threshold": None if _is_blank(relative) else float(relative),
         "absolute_threshold": None if _is_blank(absolute) else float(absolute),
@@ -474,49 +516,26 @@ def _read_project_numerical_control_178A(
     fields = ("rule", "dy_rel_As", "dy_abs_max", "dy_override")
     canonical_keys = {f"{prefix}.{name}" for prefix in prefixes for name in fields}
     present = canonical_keys.intersection(fixed)
-    if present and present != canonical_keys:
+    if present != canonical_keys:
         missing = sorted(canonical_keys - present)
         raise ValueError(
             "fixed_config canonical PMF grid controls are incomplete; missing "
             f"{missing}."
         )
 
-    if present:
-        def canonical_grid(prefix: str) -> COMPMFGridControl:
-            override = fixed[f"{prefix}.dy_override"]
-            return COMPMFGridControl(
-                rule=str(fixed[f"{prefix}.rule"]).strip(),
-                dy_rel_As=float(fixed[f"{prefix}.dy_rel_As"]),
-                dy_abs_max=float(fixed[f"{prefix}.dy_abs_max"]),
-                dy_override=None if _is_blank(override) else float(override),
-            )
-
-        return (
-            COMNumericalControlConfig(
-                adc_input_pmf_grid=canonical_grid("adc_input_pmf_grid"),
-                final_pmf_grid=canonical_grid("final_pmf_grid"),
-                **grid_controls,
-            ),
-            True,
+    def canonical_grid(prefix: str) -> COMPMFGridControl:
+        override = fixed[f"{prefix}.dy_override"]
+        return COMPMFGridControl(
+            rule=str(fixed[f"{prefix}.rule"]).strip(),
+            dy_rel_As=float(fixed[f"{prefix}.dy_rel_As"]),
+            dy_abs_max=float(fixed[f"{prefix}.dy_abs_max"]),
+            dy_override=None if _is_blank(override) else float(override),
         )
 
-    legacy_rel = _fixed_float(fixed, "dy_rel_As")
-    legacy_cap = _fixed_float(fixed, "dy_abs_max")
-    return (
-        COMNumericalControlConfig(
-            adc_input_pmf_grid=COMPMFGridControl(
-                rule="relative_As_with_cap",
-                dy_rel_As=legacy_rel,
-                dy_abs_max=legacy_cap,
-            ),
-            final_pmf_grid=COMPMFGridControl(
-                rule="relative_As_with_cap",
-                dy_rel_As=legacy_rel,
-                dy_abs_max=legacy_cap,
-            ),
-            **grid_controls,
-        ),
-        False,
+    return COMNumericalControlConfig(
+        adc_input_pmf_grid=canonical_grid("adc_input_pmf_grid"),
+        final_pmf_grid=canonical_grid("final_pmf_grid"),
+        **grid_controls,
     )
 
 
@@ -524,7 +543,7 @@ def _read_project_execution_profile(
     excel_path: Path,
     fixed: dict[str, object],
 ) -> str:
-    """Resolve the workbook facade profile, including legacy boolean input."""
+    """Read the required project-to-runtime profile selector."""
     import pandas as pd
 
     df = pd.read_excel(excel_path, sheet_name="run_config", header=2)
@@ -541,8 +560,8 @@ def _read_project_execution_profile(
             profile_value = row.get("Value")
             break
 
-    legacy_present = "align_to_ref" in fixed and not _is_blank(fixed.get("align_to_ref"))
-    legacy_aligned = _coerce_bool(fixed.get("align_to_ref", False))
+    if "align_to_ref" in fixed:
+        raise ValueError("fixed_config.align_to_ref was removed; use run_config.control.execution_profile.")
     if not _is_blank(profile_value):
         profile_name = str(profile_value).strip()
         allowed = {"project_standard", "sicopr_reference_v1", "custom"}
@@ -551,26 +570,28 @@ def _read_project_execution_profile(
                 "run_config.control.execution_profile must be one of "
                 f"{sorted(allowed)}."
             )
-        if legacy_present and legacy_aligned != (profile_name == "sicopr_reference_v1"):
-            raise ValueError(
-                "run_config.control.execution_profile conflicts with legacy "
-                "fixed_config.align_to_ref. Remove the legacy field or make them agree."
-            )
         return profile_name
+    raise ValueError("run_config.control.execution_profile is required.")
 
-    if legacy_aligned:
-        return "sicopr_reference_v1"
 
-    legacy_method_fields = {
-        "out_of_measured",
-        "pre_dte_adc_clipping_convention",
-        "final_com_vqc_convention",
-        "eq_ch_imp_len",
-        "num_trunc_ui",
-    }
-    if any(name in fixed for name in legacy_method_fields):
-        return "custom"
-    return "project_standard"
+def _fixed_integer_178a(fixed: dict[str, object], name: str, *, optional: bool = False) -> int | None:
+    number = _fixed_optional_float(fixed, name) if optional else _fixed_float(fixed, name)
+    if number is None:
+        return None
+    if not isfinite(number) or not number.is_integer():
+        raise ValueError(f"fixed_config.{name} must be a finite integer.")
+    return int(number)
+
+
+def _project_positive_integer(value: object, name: str) -> int:
+    """Reject project inputs that would silently change when cast to int."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"{name} must be a positive integer.") from error
+    if not isfinite(number) or number <= 0 or not number.is_integer():
+        raise ValueError(f"{name} must be a positive integer.")
+    return int(number)
 
 
 def _project_excel_to_search_config_178A(
@@ -588,11 +609,11 @@ def _project_excel_to_search_config_178A(
         c_1_values=search_params.get("c_1"),
         g_DC_values=search_params.get("g_1"),
         g_DC2_values=search_params.get("g_2"),
-        keep_top_n=int(search_settings.get("keep_top_n", 10)),
+        keep_top_n=_project_positive_integer(search_settings.get("keep_top_n", 10), "search_config.keep_top_n"),
         keep_all_rows=_coerce_bool(search_settings.get("keep_all_rows", False)),
         continue_on_error=_coerce_bool(search_settings.get("continue_on_error", False)),
-        group_size=int(_run_value(orchestration, "search", "group_size")),
-        final_top_k=int(_run_value(orchestration, "search", "top_k")),
+        group_size=_project_positive_integer(_run_value(orchestration, "search", "group_size"), "run_config.search.group_size"),
+        final_top_k=_project_positive_integer(_run_value(orchestration, "search", "top_k"), "run_config.search.top_k"),
         pos_sweep_method=pos_sweep_method,
         pos_coarse_stride=pos_coarse_stride,
     )
@@ -617,34 +638,24 @@ def _read_project_run_config_profiles(excel_path: Path) -> dict[str, dict[str, o
     return profiles
 
 
-def _read_project_execution_config(excel_path: Path) -> COMRunProfiles:
-    """Read legacy grouped execution profiles pending runtime-config migration."""
+def _read_project_execution_config(excel_path: Path, *, aligned: bool = False) -> COMRunProfiles:
+    """Read per-mode settings, applying a selected preset before validation."""
     profiles = _read_project_run_config_profiles(excel_path)
 
     def run_profile(name: str) -> COMRunConfig:
         values = profiles.get(name, {})
-        legacy_pmf_method = values.get("pre_dte_pmf_method")
-        if not _is_blank(legacy_pmf_method):
-            legacy_pmf_method = str(legacy_pmf_method).strip()
-            if legacy_pmf_method != "pmf_exact":
-                raise ValueError(
-                    f"run_config.{name}.pre_dte_pmf_method={legacy_pmf_method!r} "
-                    "is retired; 178A pre-DTE ADC-input clipping now always uses "
-                    "the exact PMF flow."
-                )
-        dy_override = values.get("pmf_dy_override")
-        legacy_grid_quality = values.get(
-            "pmf_grid_quality",
-            "coarse" if name == "search_sweep" else "fine",
-        )
+        retired = {"pmf_grid_quality", "pmf_dy_override", "pre_dte_pmf_method"}.intersection(values)
+        if retired:
+            raise ValueError(f"run_config.{name} contains removed settings: {sorted(retired)}")
         return COMRunConfig(
             target=_run_str(values, name, "target"),
-            pmf_grid_quality=str(legacy_grid_quality).strip(),
-            pmf_keep_mass=float(values.get("pmf_keep_mass", 1 - 1e-5)),
-            pmf_dy_override=None if _is_blank(dy_override) else float(dy_override),
+            pmf_keep_mass=(SICOPR_ALIGNED_PMF_KEEP_MASS if aligned else
+                           float(values.get("pmf_keep_mass", 1 - 1e-5))),
             floating_mode=_run_str(values, name, "floating_mode"),
             pos_sweep_method=_run_str(values, name, "pos_sweep_method"),
-            pos_coarse_stride=int(_run_value(values, name, "pos_coarse_stride")),
+            pos_coarse_stride=_project_positive_integer(
+                _run_value(values, name, "pos_coarse_stride"), f"run_config.{name}.pos_coarse_stride"
+            ),
         )
 
     search_values = profiles.get("search", {})
@@ -652,8 +663,8 @@ def _read_project_execution_config(excel_path: Path) -> COMRunProfiles:
         single_run=run_profile("single_run"),
         search_sweep=run_profile("search_sweep"),
         search_final=run_profile("search_final"),
-        search_group_size=int(_run_value(search_values, "search", "group_size")),
-        search_top_k=int(_run_value(search_values, "search", "top_k")),
+        search_group_size=_project_positive_integer(_run_value(search_values, "search", "group_size"), "run_config.search.group_size"),
+        search_top_k=_project_positive_integer(_run_value(search_values, "search", "top_k"), "run_config.search.top_k"),
     )
 
 

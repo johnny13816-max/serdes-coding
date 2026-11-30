@@ -16,12 +16,12 @@ from ..models.com_model_178A import (
 )
 from ..utilities.pmf import Pmf1D
 from ..utilities.link import SampledResponse
+from ..plotting import plot_equalizer_taps, plot_matrix
 from .com_report_common import (
     ReportFigureTools,
     plot_ct_pulse_and_samples,
     plot_combined_pmf_cdf,
     plot_discrete_sequence,
-    plot_equalizer_coefficients,
     plot_impairment_bars,
     plot_link_ir,
     plot_link_sr,
@@ -433,18 +433,15 @@ class COMReport178A(COMReportBase):
         w_index = np.arange(len(w_lim), dtype=int) - self.cfg.dte.d_w
         b_index = np.arange(1, len(dte.b_lim) + 1, dtype=int)
 
-        # DFE feedback is subtracted from the sampled response. Plot -b so both
-        # families use the equalized-pulse sign convention.
-        series = [("FFE w_lim", w_index, w_lim)]
-        if len(dte.b_lim):
-            series.append(("DFE -b_lim", b_index, -np.asarray(dte.b_lim, dtype=float)))
-        _, output = plot_equalizer_coefficients(
-            self.cfg,
-            series,
-            directory,
-            title="178A Equalizer Coefficients",
-            subtitle="Limited FFE and DFE; DFE uses feedback subtraction sign",
+        fig, ax, output = self._subplots(directory, "equalizer_coefficients.png", figsize=(9, 4))
+        plot_equalizer_taps(
+            w_lim, dte.b_lim, main_cursor=self.cfg.dte.d_w, ax=ax,
+            ffe_label="FFE w_lim", dfe_label="DFE -b_lim",
         )
+        self._title(ax, "178A Equalizer Coefficients",
+                    "Limited FFE and DFE; DFE uses feedback subtraction sign")
+        self._annotate_config(ax)
+        self._finish(fig, output)
         outputs["combined"] = output
 
         fig, ax, output = self._subplots(directory, "unlimited_dte_coefficients.png", figsize=(9, 4))
@@ -522,8 +519,7 @@ class COMReport178A(COMReportBase):
         if array.ndim == 2:
             # Array row 0 is shown at the top, so row index increases
             # naturally from top to bottom.
-            image = ax.imshow(array, aspect="auto", origin="upper")
-            ax.figure.colorbar(image, ax=ax)
+            plot_matrix(array, ax=ax, aspect="auto", origin="upper")
             ax.set_xlabel("column")
             ax.set_ylabel("row")
             if row_indices is not None:

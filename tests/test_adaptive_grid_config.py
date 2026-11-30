@@ -40,15 +40,52 @@ def test_invalid_path_grid_mode_is_rejected():
 
 def test_project_adapter_reads_adaptive_controls():
     fixed = {
-        "dy_rel_As": 0.01, "dy_abs_max": 0.001,
+        **{f"{prefix}.{key}": value for prefix in ("adc_input_pmf_grid", "final_pmf_grid")
+           for key, value in {"rule": "relative_As_with_cap", "dy_rel_As": 0.01,
+                              "dy_abs_max": 0.001, "dy_override": None}.items()},
         "path_grid_mode": "adaptive", "fine_grid_df": 2e6,
         "relative_threshold": 2e-3, "absolute_threshold": None,
     }
-    cfg, _ = _read_project_numerical_control_178A(fixed)
+    cfg = _read_project_numerical_control_178A(fixed)
     assert not hasattr(cfg, "path_grid_mode")
     assert cfg.fine_grid_df == 2e6
     assert cfg.relative_threshold == 2e-3
     assert cfg.absolute_threshold is None
+
+
+def test_legacy_shared_pmf_grid_is_not_a_fallback():
+    with pytest.raises(ValueError, match="canonical PMF grid controls are incomplete"):
+        _read_project_numerical_control_178A({"dy_rel_As": 0.01, "dy_abs_max": 0.001})
+
+
+@pytest.mark.parametrize('field', ['pmf_grid_quality', 'pmf_dy_override', 'pre_dte_pmf_method'])
+def test_retired_run_profile_controls_are_rejected(monkeypatch, field):
+    from pathlib import Path
+    import serdes_coding.io.com_excel_io_178A as adapter
+
+    monkeypatch.setattr(adapter, '_read_project_run_config_profiles',
+                        lambda _: {'single_run': {field: 'fine'}})
+    with pytest.raises(ValueError, match='contains removed settings'):
+        adapter._read_project_execution_config(Path('unused.xlsx'))
+
+
+def test_sicopr_profile_resolves_controlled_values_before_cross_validation():
+    _, _, num, _, overrides = _resolve_project_profile_178A(
+        {"eq_ch_imp_len": "full", "num_trunc_ui": 4096}, COMRunProfiles(),
+        COMNumericalControlConfig(), 1e-4, "sicopr_reference_v1",
+    )
+    assert (num.eq_ch_imp_len, num.num_trunc_ui) == ("truncated", 4096)
+    assert overrides["num.eq_ch_imp_len"]["raw"] == "full"
+    assert overrides["num.eq_ch_imp_len"]["effective"] == "truncated"
+
+
+def test_sicopr_profile_does_not_validate_a_locked_raw_truncation_value():
+    _, _, num, _, overrides = _resolve_project_profile_178A(
+        {"eq_ch_imp_len": "full", "num_trunc_ui": "obsolete"}, COMRunProfiles(),
+        COMNumericalControlConfig(), 1e-4, "sicopr_reference_v1",
+    )
+    assert num.num_trunc_ui == 4096
+    assert overrides["num.num_trunc_ui"]["raw"] == "obsolete"
 
 
 @pytest.mark.parametrize("profile", ["project_standard", "sicopr_reference_v1"])
@@ -56,7 +93,7 @@ def test_project_adapter_reads_adaptive_controls():
 def test_execution_profiles_preserve_path_grid_mode(profile, mode):
     methods, _, _, _, overrides = _resolve_project_profile_178A(
         {"path_grid_mode": mode}, COMRunProfiles(), COMNumericalControlConfig(),
-        True, 1e-4, profile,
+        1e-4, profile,
     )
     assert methods.path_grid_mode == mode
     assert "alg.path_grid_mode" not in overrides

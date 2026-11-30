@@ -225,6 +225,22 @@ def _read_project_schema(path: str | Path) -> list[ProjectFieldDraft]:
                         sheet.cell(row, headers["Unit"]).value,
                         sheet.cell(row, headers["Description"]).value,
                     ))
+                if is_178a:
+                    # Existing workbooks may predate individual exposure of
+                    # approved selectors. Add editable draft rows only; the
+                    # source workbook is unchanged until an explicit save.
+                    from .branch_fields import BRANCH_FIELDS
+                    present = {item.parameter for item in fields if item.sheet == sheet_name}
+                    next_row = sheet.max_row + 1
+                    for name, (domain, default, choices, branch_id, description) in BRANCH_FIELDS.items():
+                        if name in present:
+                            continue
+                        item = _field(sheet_name, next_row, headers['Value'], domain, name,
+                                      'policy', default, 'enum' if choices else 'V',
+                                      f'{branch_id}: {description}')
+                        item.note = 'Existing approved branch; project default until edited.'
+                        fields.append(item)
+                        next_row += 1
             elif sheet_name == "search_config":
                 for row in range(4, sheet.max_row + 1):
                     parameter = sheet.cell(row, headers["Parameter"]).value
@@ -236,6 +252,13 @@ def _read_project_schema(path: str | Path) -> list[ProjectFieldDraft]:
                         sheet.cell(row, headers["Unit"]).value,
                         sheet.cell(row, headers["Description"]).value,
                     ))
+                    if parameter in {'c_m2', 'c_m1', 'c_1', 'g_1', 'g_2', 'g_DC', 'g_DC2'}:
+                        fields.append(_field(
+                            sheet_name, row, headers['Enabled'], domain_for(row, 'search'),
+                            f'{parameter}.enabled', 'policy',
+                            sheet.cell(row, headers['Enabled']).value,
+                            'text', f'Enable {parameter} in search',
+                        ))
             elif sheet_name == "run_config":
                 for row in range(4, sheet.max_row + 1):
                     profile = sheet.cell(row, headers["Profile"]).value

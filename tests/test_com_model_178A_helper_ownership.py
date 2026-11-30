@@ -12,7 +12,6 @@ from serdes_coding.models.com_178a import COMPMFRuntimeConfig
 def _pmf_config() -> COMPMFRuntimeConfig:
     return COMPMFRuntimeConfig(
         dy=0.05,
-        tap_abs_th=0.0,
         keep_mass=1.0,
         gaussian_n_sigma=8.0,
     )

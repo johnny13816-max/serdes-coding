@@ -22,8 +22,8 @@ Project-level presets are resolved at boundary 2. For 178A,
 `run_config.control.execution_profile` selects a versioned facade profile:
 `project_standard`, `sicopr_reference_v1`, or `custom`. The adapter expands the
 selected profile into named runtime methods and effective execution profiles
-before `COMConfig` is constructed. Legacy `fixed_config.align_to_ref` remains a
-read-only compatibility alias and is not emitted by new templates.
+before `COMConfig` is constructed. The removed `fixed_config.align_to_ref` is
+rejected by the 178A adapter; it is not a supported compatibility alias.
 The model and utilities receive those named values and never branch on the
 workbook switch. The config snapshot records the applied profile and each
 raw/effective override.
@@ -181,10 +181,11 @@ Fixed config contains values used by the selected version's run. Its `Parameter 
 
 ### Execution and search config
 
-For 178A, `RUN_MODE` selects `single_run` or `search_run`; `EXEC_POLICY` holds the
-cross-layer `execution_profile` selector plus `single_run`, `search_sweep`, and
-`search_final` execution settings; `SEARCH_CONFIG` holds candidate ranges and
-search-run controls. A profile may override project policy and numerical run
+For the 178A manual entry, `RUN_MODE` selects `single_run` or `search_run`.
+The workbook `run_config.control.execution_profile` selects the adapter preset;
+the entry's optional `EXEC_POLICY` contains per-mode `cfg.exe` overrides only.
+Workbook `run_config` holds per-mode settings and `search_config` holds candidate
+ranges and search-run controls. A profile may override project policy and numerical run
 settings, but never intrinsic case inputs, search ranges, execution target, or
 orchestration quantities such as group size and top-K. These remain distinct
 from fixed config. 93A contains only controls supported by its own runtime

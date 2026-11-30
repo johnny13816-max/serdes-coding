@@ -95,8 +95,8 @@ def test_pmf_convolution_profile_and_resolvers(reference_cfg):
     assert COMNumericalControlConfig().mlsd_stop_method == "fixed_length"
     assert reference_cfg.num.mlsd_stop_method == "relative_tail"
     As = reference_cfg.imp.R_LM / (reference_cfg.L - 1)
-    assert _resolve_adc_input_pmf_config(reference_cfg.pmf, As, reference_cfg.num).convolution_method == "linear"
-    assert _resolve_final_com_pmf_config(reference_cfg.pmf, As, reference_cfg.num).convolution_method == "linear"
+    assert _resolve_adc_input_pmf_config(As, reference_cfg.num).convolution_method == "linear"
+    assert _resolve_final_com_pmf_config(As, reference_cfg.num).convolution_method == "linear"
     with pytest.raises(ValueError, match="pmf_convolution_method"):
         COMNumericalControlConfig(pmf_convolution_method="invalid")
 
@@ -138,10 +138,10 @@ def test_178a_separated_grid_controls_do_not_leak_between_domains(reference_cfg)
             dy_override=2e-5,
         ),
     )
-    resolved = _resolve_adc_input_pmf_config(reference_cfg.pmf, As, num_cfg)
+    resolved = _resolve_adc_input_pmf_config(As, num_cfg)
     assert resolved.dy == 2e-5
     assert resolved.keep_mass == num_cfg.pmf_keep_mass
-    final = _resolve_final_com_pmf_config(reference_cfg.pmf, As, num_cfg)
+    final = _resolve_final_com_pmf_config(As, num_cfg)
     assert final.dy == pytest.approx(
         num_cfg.final_pmf_grid.dy_rel_As * As
     )
@@ -152,10 +152,10 @@ def test_178a_separated_grid_controls_do_not_leak_between_domains(reference_cfg)
         final_pmf_grid=replace(num_cfg.final_pmf_grid, dy_override=3e-5),
     )
     assert _resolve_final_com_pmf_config(
-        reference_cfg.pmf, As, final_override
+        As, final_override
     ).dy == pytest.approx(3e-5)
     assert _resolve_adc_input_pmf_config(
-        reference_cfg.pmf, As, final_override
+        As, final_override
     ).dy == pytest.approx(2e-5)
 
 
@@ -194,7 +194,7 @@ def test_178a_canonical_adc_grid_is_the_only_runtime_grid_owner(reference_cfg):
         ),
     )
     assert _resolve_adc_input_pmf_config(
-        reference_cfg.pmf, As, num_cfg
+        As, num_cfg
     ).dy == pytest.approx(3e-5)
 
 
@@ -374,7 +374,7 @@ def test_annex_final_adc_pmf_passes_full_taps_without_threshold(reference_cfg):
         final_com_vqc_convention="selected_phase_adc_input",
         final_adc_pmf_projection="annex_d3",
     )
-    runtime = _resolve_final_com_pmf_config(cfg.pmf, 0.3, cfg.num)
+    runtime = _resolve_final_com_pmf_config(0.3, cfg.num)
     taps = np.zeros(cfg.dte.N_max)
     taps[cfg.dte.d_w] = 1.0
     taps[cfg.dte.d_w + 1] = -0.2
@@ -395,7 +395,7 @@ def test_annex_final_adc_pmf_passes_full_taps_without_threshold(reference_cfg):
 
 def test_annex_adc_uses_all_taps_even_with_reference_clipping(reference_cfg):
     cfg = _with_methods(reference_cfg, final_adc_pmf_projection="annex_d3")
-    runtime = _resolve_final_com_pmf_config(cfg.pmf, 0.3, cfg.num)
+    runtime = _resolve_final_com_pmf_config(0.3, cfg.num)
     taps = np.zeros(cfg.dte.N_max)
     taps[cfg.dte.d_w] = 1.0
     taps[cfg.dte.d_w + 1] = 1e-12
@@ -413,7 +413,7 @@ def test_num009_response_threshold_resolves_and_reaches_fir(reference_cfg, thres
     num = replace(reference_cfg.num, response_tap_threshold=threshold)
     signal = com_178a_model._build_pmf_pam_L(4)
     for resolve in (_resolve_adc_input_pmf_config, _resolve_final_com_pmf_config):
-        runtime = resolve(reference_cfg.pmf, 0.3, num)
+        runtime = resolve(0.3, num)
         assert runtime.response_tap_threshold == threshold
         with patch.object(Pmf1D, "fir_filter", return_value=signal) as fir:
             com_178a_model._build_pmf_interference_178A(
@@ -433,7 +433,7 @@ def test_num009_rejects_invalid_threshold(value):
 
 def test_num009_zero_keeps_small_response_tap(reference_cfg):
     num = replace(reference_cfg.num, response_tap_threshold=0.0)
-    runtime = replace(_resolve_final_com_pmf_config(reference_cfg.pmf, 0.3, num), dy=0.01)
+    runtime = replace(_resolve_final_com_pmf_config(0.3, num), dy=0.01)
     signal = com_178a_model._build_pmf_pam_L(4)
     taps = np.array([0.02, 0.1])
     full = com_178a_model._build_pmf_interference_178A(signal, taps, runtime, projection_method="nearest")
@@ -449,7 +449,7 @@ def test_num009_reference_profile_preserves_dy_threshold():
 
     num = COMNumericalControlConfig(response_tap_threshold=0.0)
     _, _, resolved, _, overrides = _resolve_project_profile_178A(
-        {}, COMRunProfiles(), num, False, 1e-6, "sicopr_reference_v1"
+        {}, COMRunProfiles(), num, 1e-6, "sicopr_reference_v1"
     )
     assert resolved.response_tap_threshold is None
     assert overrides["num.response_tap_threshold"]["raw"] == 0.0
@@ -460,8 +460,10 @@ def test_num009_reference_profile_preserves_dy_threshold():
 def test_num009_project_config_reader(value, expected):
     from serdes_coding.io.com_excel_io_178A import _read_project_numerical_control_178A
 
-    num, _ = _read_project_numerical_control_178A({
-        "dy_rel_As": 1e-3, "dy_abs_max": 1e-5,
+    num = _read_project_numerical_control_178A({
+        **{f"{prefix}.{key}": setting for prefix in ("adc_input_pmf_grid", "final_pmf_grid")
+           for key, setting in {"rule": "relative_As_with_cap", "dy_rel_As": 1e-3,
+                                "dy_abs_max": 1e-5, "dy_override": None}.items()},
         "response_tap_threshold": value,
     })
     assert num.response_tap_threshold == expected
@@ -469,7 +471,7 @@ def test_num009_project_config_reader(value, expected):
 
 def test_num009_reference_clipping_scales_absolute_threshold(reference_cfg):
     runtime = replace(
-        _resolve_final_com_pmf_config(reference_cfg.pmf, 0.3, reference_cfg.num),
+        _resolve_final_com_pmf_config(0.3, reference_cfg.num),
         dy=0.01, response_tap_threshold=0.05,
     )
     eq = SimpleNamespace(
@@ -490,7 +492,7 @@ def test_num009_reference_clipping_scales_absolute_threshold(reference_cfg):
 
 def test_reference_final_adc_pmf_uses_adc_grid_with_ordinate_scaling(reference_cfg):
     cfg = reference_cfg
-    runtime = _resolve_final_com_pmf_config(cfg.pmf, 0.3, cfg.num)
+    runtime = _resolve_final_com_pmf_config(0.3, cfg.num)
     adc_runtime = replace(runtime, dy=runtime.dy / 5.0)
     noise = Pmf1D(dx=adc_runtime.dy, st_idx=-100, pmf=np.full(201, 1.0 / 201))
     taps = np.zeros(cfg.dte.N_max)
@@ -572,16 +574,16 @@ def test_178a_reference_execution_profile_is_expanded_by_excel_adapter(reference
     assert aligned.exe.target == "all_enabled"
     assert sweep.exe.target == "mse"
     assert final.exe.target == "all_enabled"
-    assert sweep.num.pmf_grid_quality == "fine"
+    assert not hasattr(sweep.num, "pmf_grid_quality")
     assert sweep.num.pmf_keep_mass == 1.0
     assert sweep.num.adc_input_pmf_grid.rule == "relative_As_with_cap"
     assert sweep.num.adc_input_pmf_grid.dy_override == pytest.approx(10e-6)
     assert sweep.num.final_pmf_grid.rule == "relative_As"
     assert sweep.num.final_pmf_grid.dy_override is None
     final_grid = _resolve_final_com_pmf_config(
-        aligned.pmf, aligned.imp.R_LM / (aligned.L - 1), aligned.num,
+        aligned.imp.R_LM / (aligned.L - 1), aligned.num,
     )
-    assert final_grid.dy == pytest.approx(aligned.pmf.dy_rel_As * aligned.imp.R_LM / (aligned.L - 1))
+    assert final_grid.dy == pytest.approx(aligned.num.final_pmf_grid.dy_rel_As * aligned.imp.R_LM / (aligned.L - 1))
     assert final_grid.gaussian_n_sigma == pytest.approx(8.0)
     exported = aligned.to_export_dict()
     assert exported["derived"]["alg"]["pmf_projection_method"] == "nearest"
@@ -636,7 +638,7 @@ def test_178a_reference_execution_profile_is_expanded_by_excel_adapter(reference
 
 
 @pytest.mark.parametrize("profile", ["single_run", "search_sweep", "search_final"])
-def test_178a_legacy_exact_pre_dte_pmf_method_is_accepted(profile, tmp_path):
+def test_178a_legacy_exact_pre_dte_pmf_method_is_rejected(profile, tmp_path):
     source = (
         Path(__file__).resolve().parents[1]
         / "cases" / "sicopr_akinwale_vendorx_22db" / "178A" / "config.xlsx"
@@ -653,9 +655,8 @@ def test_178a_legacy_exact_pre_dte_pmf_method_is_accepted(profile, tmp_path):
     ])
     book.save(workbook_path)
 
-    cfg = excel_to_config_178A(str(workbook_path), run_mode=profile)
-
-    assert not hasattr(cfg.exe, "pre_dte_pmf_method")
+    with pytest.raises(ValueError, match="contains removed settings.*pre_dte_pmf_method"):
+        excel_to_config_178A(str(workbook_path), run_mode=profile)
 
 
 def test_178a_legacy_gaussian_pre_dte_pmf_method_is_rejected(tmp_path):
@@ -675,7 +676,7 @@ def test_178a_legacy_gaussian_pre_dte_pmf_method_is_rejected(tmp_path):
     ])
     book.save(workbook_path)
 
-    with pytest.raises(ValueError, match="gaussian_approx.*retired"):
+    with pytest.raises(ValueError, match="contains removed settings.*pre_dte_pmf_method"):
         excel_to_config_178A(str(workbook_path))
 
 
@@ -738,7 +739,7 @@ def test_178a_legacy_renormalization_selector_requires_migration(tmp_path):
         excel_to_config_178A(str(workbook_path))
 
 
-def test_178a_legacy_align_to_ref_remains_a_compatible_alias(tmp_path):
+def test_178a_legacy_align_to_ref_is_rejected(tmp_path):
     source = (
         Path(__file__).resolve().parents[1]
         / "cases" / "sicopr_akinwale_vendorx_22db" / "178A" / "config.xlsx"
@@ -755,6 +756,5 @@ def test_178a_legacy_align_to_ref_remains_a_compatible_alias(tmp_path):
     )
     book.save(workbook_path)
 
-    cfg = excel_to_config_178A(str(workbook_path))
-    assert cfg.to_export_dict()["adapter_resolution"]["applied_config_profile"] == "sicopr_reference_v1"
-    assert cfg.alg.mlsd_quantization_psd == "main_tap_white"
+    with pytest.raises(ValueError, match="align_to_ref was removed"):
+        excel_to_config_178A(str(workbook_path))

@@ -3,6 +3,7 @@ from __future__ import annotations
 import numpy as np
 from typing import Literal, Optional
 from math import erf, sqrt
+from ..plotting import plot_pmf, plot_cdf
 
 
 def _convolve_probability_mass(left: np.ndarray, right: np.ndarray, *, method: Literal["fft", "linear"] = "fft") -> np.ndarray:
@@ -201,7 +202,7 @@ class Pmf1D:
         ----------
         ax:
             Optional matplotlib axes. An externally supplied axes is not shown
-            or closed unless ``save_path`` is also supplied.
+            or closed; ``save_path`` may still explicitly save its figure.
         save_path:
             Optional output image path.
         quantity:
@@ -219,7 +220,8 @@ class Pmf1D:
             _, ax = plt.subplots()
 
         values = self.pmf if quantity == "pmf" else self.cdf
-        ax.plot(self.x, values, label=label or self.name or None)
+        draw = plot_pmf if quantity == "pmf" else plot_cdf
+        draw(self.x, values, ax=ax, label=label or self.name or None)
         if label is not None or self.name:
             ax.legend()
         ax.set_xlabel(f"Amplitude ({self.unit or 'arb.'})")
@@ -228,7 +230,8 @@ class Pmf1D:
         ax.grid(True)
 
         fig = ax.figure
-        fig.tight_layout()
+        if created_ax or save_path:
+            fig.tight_layout()
         if save_path:
             fig.savefig(save_path, bbox_inches="tight")
             if created_ax:

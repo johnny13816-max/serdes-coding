@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Optional, Union, cast
 from dataclasses import dataclass, field
 import skrf as rf
+from ..plotting import plot_time_response, plot_sampled_response, plot_frequency_response, plot_eye
 
 from .psd import ContinuousPSD, OneSidePSD, SampledPSD
 
@@ -12,6 +13,22 @@ if TYPE_CHECKING:
     from matplotlib.axes import Axes
 
 SdefT = Literal["power", "pseudo", "traveling"]
+
+
+def plot_sampled_ir_values(
+    ax: Axes,
+    values: np.ndarray,
+    *,
+    x: Optional[np.ndarray] = None,
+    style: Literal['line', 'stem'] = 'line',
+    label: str | None = None,
+) -> Axes:
+    """Draw sampled response values on caller-owned axes without showing or saving."""
+    values = np.asarray(values, dtype=float)
+    positions = np.arange(len(values)) if x is None else np.asarray(x, dtype=float)
+    if values.ndim != 1 or positions.ndim != 1 or positions.size != values.size:
+        raise ValueError('values and x must be one-dimensional arrays of equal length.')
+    return plot_sampled_response(values, x=positions, ax=ax, style=style, label=label)
 
 
 class GridOverflowError(ValueError):
@@ -857,7 +874,7 @@ class SampledResponse:
         ax:
             Optional matplotlib Axes.
         save_path:
-            Optional output path. If provided, save and close the figure.
+            Optional output path. Save the figure; close it only if this method created it.
         xlim:
             Optional theta limits in rad/sample.
         label:
@@ -881,7 +898,7 @@ class SampledResponse:
             theta = theta[mask]
             mag_db = mag_db[mask]
 
-        ax.plot(theta, mag_db, label=label)
+        plot_frequency_response(theta, mag_db, representation="value", ax=ax, label=label)
         if label is not None:
             ax.legend()
         ax.set_xlabel("Frequency (rad/sample)")
@@ -890,7 +907,8 @@ class SampledResponse:
         ax.grid(True)
 
         fig = ax.figure
-        fig.tight_layout()
+        if created_ax or save_path:
+            fig.tight_layout()
         if save_path:
             fig.savefig(save_path, bbox_inches="tight")
             if created_ax:
@@ -907,6 +925,9 @@ class SampledResponse:
         save_path: str = "",
         xlim: Optional[tuple[int, int]] = None,
         label: str | None = None,
+        *,
+        reference_index: float = 0.0,
+        style: Literal['line', 'stem'] = 'line',
     ) -> Axes:
         """
         Plot sampled impulse response h[n].
@@ -916,18 +937,23 @@ class SampledResponse:
         ax:
             Optional matplotlib Axes.
         save_path:
-            Optional output path. If provided, save and close the figure.
+            Optional output path. Save the figure; close it only if this method created it.
         xlim:
             Optional sample-index limits.
         label:
             Optional curve label.
+        reference_index:
+            Sample index placed at x=0, useful when composing a cursor-aligned plot.
+        style:
+            Draw a line or discrete stems. Supplying ax leaves display to the caller.
         """
         import matplotlib.pyplot as plt
 
-        if ax is None:
+        created_ax = ax is None
+        if created_ax:
             _, ax = plt.subplots()
 
-        n = np.arange(len(self.ir))
+        n = np.arange(len(self.ir), dtype=float) - float(reference_index)
         ir = self.ir
         if xlim is not None:
             lo, hi = int(xlim[0]), int(xlim[1])
@@ -939,7 +965,7 @@ class SampledResponse:
             n = n[mask]
             ir = ir[mask]
 
-        ax.plot(n, ir, label=label)
+        plot_sampled_ir_values(ax, ir, x=n, style=style, label=label)
         if label is not None:
             ax.legend()
         ax.set_xlabel("Sample index")
@@ -948,11 +974,13 @@ class SampledResponse:
         ax.grid(True)
 
         fig = ax.figure
-        fig.tight_layout()
+        if created_ax or save_path:
+            fig.tight_layout()
         if save_path:
             fig.savefig(save_path, bbox_inches="tight")
-            plt.close(fig)
-        else:
+            if created_ax:
+                plt.close(fig)
+        elif created_ax:
             fig.canvas.draw_idle()
             plt.show()
 
@@ -1283,21 +1311,22 @@ class LinkSegment:
         import matplotlib.pyplot as plt
         return plt
 
-    def _finish_plot(self, ax: Axes, save_path: str, show: bool = True) -> Axes:
+    def _finish_plot(self, ax: Axes, save_path: str, show: bool = True, *, created_ax: bool = True) -> Axes:
         """
         Apply LinkSegment's plot output convention.
 
-        If save_path is provided, save the figure and close it. If save_path is
-        not provided, refresh and show the figure. This makes chained calls such
-        as ax = plot1(); plot2(ax=ax) visible in interactive environments.
+        Save when requested; only close figures created by this method's caller.
+        Caller-owned axes are never shown or closed implicitly.
         """
         plt = self._plt()
         fig = ax.figure
-        fig.tight_layout()
+        if created_ax or save_path:
+            fig.tight_layout()
 
         if save_path:
             fig.savefig(save_path, bbox_inches="tight")
-            plt.close(fig)
+            if created_ax:
+                plt.close(fig)
         elif show:
             fig.canvas.draw_idle()
             plt.show()
@@ -1321,9 +1350,9 @@ class LinkSegment:
         ----------
         ax:
             Optional matplotlib Axes. If provided, draw on this Axes and leave
-            display / close behavior to the caller unless save_path is set.
+            display and close behavior to the caller.
         save_path:
-            Optional output path. If provided, save the figure and close it.
+            Optional output path. Save the figure; close it only if created here.
         xlim:
             Optional frequency limits in Hz. If None, use the SerDes default
             in-band view from 0 to cfg.fb.
@@ -1371,7 +1400,8 @@ class LinkSegment:
             raise ValueError("xlim selects no frequency samples.")
 
         mag_db = 20 * np.log10(np.maximum(np.abs(tf), np.finfo(float).tiny))
-        ax.plot(self.cfg.freqs[mask] / 1e9, mag_db[mask], label=label)
+        plot_frequency_response(self.cfg.freqs[mask] / 1e9, mag_db[mask],
+                                representation="value", ax=ax, label=label)
         if label is not None:
             ax.legend()
         ax.set_xlabel("Frequency (GHz)")
@@ -1403,7 +1433,7 @@ class LinkSegment:
                 ax.set_ylim(y_min - pad, y_max + pad)
         ax.grid(True)
 
-        return self._finish_plot(ax, save_path, show=created_ax)
+        return self._finish_plot(ax, save_path, show=created_ax, created_ax=created_ax)
 
     def annotate_f(self, ax: Axes, f: Optional[Union[float, np.ndarray]] = None) -> Axes:
         """
@@ -1494,8 +1524,9 @@ class LinkSegment:
         self,
         response: np.ndarray,
         x_unit: Literal["ui", "ns"],
-        x_origin: Literal["start", "max"],
+        x_origin: Literal["start", "max", "index"],
         origin_response: Optional[np.ndarray] = None,
+        reference_index: Optional[int] = None,
     ) -> tuple[np.ndarray, str]:
         """
         Build a time axis for scalar response plots.
@@ -1529,14 +1560,20 @@ class LinkSegment:
         if x_origin == "max":
             origin_index = int(np.argmax(np.abs(origin_ref)))
             return x - x[origin_index], xlabel
+        if x_origin == "index":
+            if isinstance(reference_index, (bool, np.bool_)) or not isinstance(reference_index, (int, np.integer)):
+                raise ValueError('x_origin="index" requires an integer reference_index.')
+            if not 0 <= reference_index < len(x):
+                raise ValueError('reference_index must be within the response array.')
+            return x - x[reference_index], xlabel
 
-        raise ValueError('x_origin must be "start" or "max".')
+        raise ValueError('x_origin must be "start", "max", or "index".')
 
     def _set_response_xlim(
         self,
         ax: Axes,
         x_unit: Literal["ui", "ns"],
-        x_origin: Literal["start", "max"],
+        x_origin: Literal["start", "max", "index"],
         xlim_ui: Optional[tuple[float, float]],
     ) -> None:
         """
@@ -1556,7 +1593,7 @@ class LinkSegment:
             plots.
         """
         if xlim_ui is None:
-            xlim_ui = (-5.0, 20.0) if x_origin == "max" else (0.0, 20.0)
+            xlim_ui = (0.0, 20.0) if x_origin == "start" else (-5.0, 20.0)
 
         if len(xlim_ui) != 2:
             raise ValueError("xlim_ui must contain two values: (start_ui, stop_ui).")
@@ -1582,18 +1619,22 @@ class LinkSegment:
         ax: Optional[Axes],
         save_path: str,
         x_unit: Literal["ui", "ns"],
-        x_origin: Literal["start", "max"],
+        x_origin: Literal["start", "max", "index"],
         xlim_ui: Optional[tuple[float, float]],
         origin_response: Optional[np.ndarray] = None,
         label: str | None = None,
+        reference_index: Optional[int] = None,
     ) -> Axes:
         response = self.validate_time_response(response, name)
         created_ax = ax is None
         if created_ax:
             _, ax = self._plt().subplots()
 
-        x, xlabel = self._response_x_axis(response, x_unit, x_origin, origin_response=origin_response)
-        ax.plot(x, response, label=label)
+        x, xlabel = self._response_x_axis(
+            response, x_unit, x_origin, origin_response=origin_response,
+            reference_index=reference_index,
+        )
+        plot_time_response(x, response, ax=ax, label=label)
         if label is not None:
             ax.legend()
         ax.set_xlabel(xlabel)
@@ -1602,7 +1643,7 @@ class LinkSegment:
         self._set_response_xlim(ax, x_unit, x_origin, xlim_ui)
         ax.grid(True)
 
-        return self._finish_plot(ax, save_path, show=created_ax)
+        return self._finish_plot(ax, save_path, show=created_ax, created_ax=created_ax)
 
     def plot_ir(
         self,
@@ -1621,9 +1662,9 @@ class LinkSegment:
         ----------
         ax:
             Optional matplotlib Axes. If provided, draw on this Axes and leave
-            display / close behavior to the caller unless save_path is set.
+            display and close behavior to the caller.
         save_path:
-            Optional output path. If provided, save the figure and close it.
+            Optional output path. Save the figure; close it only if created here.
         x_unit:
             "ui" for UI axis or "ns" for nanosecond axis.
         x_origin:
@@ -1675,9 +1716,9 @@ class LinkSegment:
         ----------
         ax:
             Optional matplotlib Axes. If provided, draw on this Axes and leave
-            display / close behavior to the caller unless save_path is set.
+            display and close behavior to the caller.
         save_path:
-            Optional output path. If provided, save the figure and close it.
+            Optional output path. Save the figure; close it only if created here.
         x_unit:
             "ui" for UI axis or "ns" for nanosecond axis.
         x_origin:
@@ -1710,10 +1751,12 @@ class LinkSegment:
         ax: Optional[Axes] = None,
         save_path: str = "",
         x_unit: Literal["ui", "ns"] = "ui",
-        x_origin: Literal["start", "max"] = "max",
+        x_origin: Literal["start", "max", "index"] = "max",
         xlim_ui: Optional[tuple[float, float]] = None,
         label: str | None = None,
         normalize_main_cursor: bool = False,
+        *,
+        reference_index: Optional[int] = None,
     ) -> Axes:
         """
         Plot single-bit response.
@@ -1722,14 +1765,14 @@ class LinkSegment:
         ----------
         ax:
             Optional matplotlib Axes. If provided, draw on this Axes and leave
-            display / close behavior to the caller unless save_path is set.
+            display and close behavior to the caller.
         save_path:
-            Optional output path. If provided, save the figure and close it.
+            Optional output path. Save the figure; close it only if created here.
         x_unit:
             "ui" for UI axis or "ns" for nanosecond axis.
         x_origin:
             "start" keeps the original time zero; "max" shifts the largest
-            abs(sbr) sample to x=0.
+            abs(sbr) sample to x=0; "index" uses reference_index.
         xlim_ui:
             Optional x-limits in UI after applying x_origin. If None, use the
             default compact window.
@@ -1739,6 +1782,8 @@ class LinkSegment:
         normalize_main_cursor:
             If True, plot sbr divided by its main cursor magnitude so cursor
             ratios can be inspected directly.
+        reference_index:
+            Required integer array index when x_origin="index"; placed at x=0.
         """
         response = self.sbr
         ylabel = "Single-bit response"
@@ -1760,6 +1805,7 @@ class LinkSegment:
             x_origin=x_origin,
             xlim_ui=xlim_ui,
             label=label,
+            reference_index=reference_index,
         )
 
     def eye_traces(
@@ -1854,13 +1900,13 @@ class LinkSegment:
         if created_ax:
             _, ax = self._plt().subplots()
         assert ax is not None
-        ax.plot(time_ui, traces.T, color="C0", alpha=0.25)
+        plot_eye(time_ui, traces, ax=ax, color="C0", alpha=0.25)
         ax.set_xlabel("Time (UI)")
         ax.set_ylabel("Amplitude")
         ax.set_title("Deterministic Eye Diagram")
         ax.set_xlim(float(time_ui[0]), float(time_ui[-1]))
         ax.grid(True)
-        return self._finish_plot(ax, str(save_path), show=show if created_ax else False)
+        return self._finish_plot(ax, str(save_path), show=show if created_ax else False, created_ax=created_ax)
 
     def cascade_tf(self, other: 'LinkSegment') -> 'LinkSegment':
         """

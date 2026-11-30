@@ -136,6 +136,24 @@ def test_178a_s4p_input_uses_d3p2_single_ended_first_order(tmp_path):
     np.testing.assert_allclose(actual.sdd, expected.sdd, atol=1e-12, rtol=0)
 
 
+def test_178a_each_channel_binding_uses_its_own_port_order(tmp_path):
+    source = measurement()
+    source.write_touchstone(str(tmp_path / 'victim'))
+    source.write_touchstone(str(tmp_path / 'next'))
+    binding = m178.COMSourceConfig.ChannelBinding
+    victim_order = (0, 1, 2, 3)
+    next_order = (0, 2, 1, 3)
+    src = m178.COMSourceConfig(channel=m178.COMSourceConfig.Channel(
+        victim=binding(str(tmp_path / 'victim.s4p'), port_order=victim_order),
+        next=(binding(str(tmp_path / 'next.s4p'), port_order=next_order),),
+    ))
+    cfg = m178.COMChannelConfig(R0=46.25, R_d_tx=46.25, R_d_rx=46.25)
+    actual = m178._build_channel_under_test(src, cfg)
+    for channel, order in zip(actual, (victim_order, next_order)):
+        expected = SparamModel.from_network(source, representation='s4p').renormalized(46.25).s4p_to_s2p(order)
+        np.testing.assert_allclose(channel.sdd, expected.sdd, atol=1e-12, rtol=0)
+
+
 def test_178a_native_s2p_input_renormalizes_in_differential_domain(tmp_path):
     source = SparamModel.from_network(measurement(), port_order=ORDER).s4p_to_s2p()
     source.network.write_touchstone(str(tmp_path / "victim"))

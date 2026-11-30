@@ -1,6 +1,20 @@
 # Documentation index
 
-This directory contains the maintained project documentation. Start with the architecture documents, then use the version-specific model pages and operational guides for implementation or execution work.
+此目錄保存專案文件。移交或第一次使用時，先從專案 [README](../README.md) 與
+[公司端 agent 交接](operations/company_agent_handoff.md) 開始；不需要先讀完整規劃紀錄。
+現行能力以程式和對應版本技術文件為準，歷史契約與舊執行結果不代表現行行為。
+
+## 依需求查找
+
+| 目的 | 文件 |
+| --- | --- |
+| 交接、環境及已知限制 | [公司端 agent 交接](operations/company_agent_handoff.md) |
+| 設定 case、執行與檢視結果 | [GUI](operations/config_gui.md)、[手動執行](operations/manual_execution.md)、[search](operations/search_execution.md)、[plotting](operations/plotting_guide.md) |
+| 178A 設定與模型行為 | [config tree](models/178A/config_tree.md)、[branch registry](models/178A/branch_behavior_registry.md)、[模型索引](models/178A/README.md) |
+| 設計與程式邊界 | [configuration architecture](architecture/configuration_architecture.md)、[software layers](architecture/software_layers.md) |
+| 驗證與未來方向 | [驗證紀錄](validation/README.md)、[future ideas](planning/future_ideas.md) |
+
+下列清單供需要修改專案的開發者查閱；並非一般操作的必讀順序。
 
 ## Reading order
 
